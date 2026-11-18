@@ -1,7 +1,19 @@
+import { buildDashboardMetrics, loadAdminDataset } from './admin-data.js';
+import { renderSummary, renderSales, renderProducts, renderInventory, renderSuppliers, renderWorkers, renderPayroll, renderFinances } from './admin-render.js';
+
 const $ = id => document.getElementById(id);
-const money = value => `S/ ${Number(value || 0).toFixed(2)}`;
-let db, profile, page = 'resumen', products = [];
-const pages = { superadmin: { resumen: 'Resumen', ventas: 'Ventas', productos: 'Productos', inventario: 'Inventario', proveedores: 'Proveedores', trabajadores: 'Trabajadores', sueldos: 'Sueldos', finanzas: 'Finanzas' }, cajero: { resumen: 'Mi turno', ventas: 'Registrar venta', productos: 'Stock y productos' } };
+const pages = {
+  superadmin: { resumen: 'Resumen', ventas: 'Ventas', productos: 'Productos', inventario: 'Inventario', proveedores: 'Proveedores', trabajadores: 'Trabajadores', sueldos: 'Sueldos', finanzas: 'Finanzas' },
+  cajero: { resumen: 'Mi turno', ventas: 'Ventas', productos: 'Stock y productos' }
+};
+const attr = value => String(value ?? '').replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
+
+let db;
+let profile;
+let dataset = { productos: [], ventas: [], detalles: [], proveedores: [], trabajadores: [], movimientos: [] };
+let metrics = buildDashboardMetrics(dataset);
+let page = 'resumen';
+let editingProductId = null;
 
 async function load() {
   const session = await db.auth.getSession();
@@ -9,26 +21,95 @@ async function load() {
     const claim = await db.rpc('reclamar_superadmin_harvest');
     if (claim.error && !claim.error.message.includes('ya fue asignado')) throw claim.error;
   }
-  let result = await db.from('perfiles').select('*').single(); if (result.error) throw result.error; profile = result.data;
-  result = await db.from('productos').select('*').order('nombre'); if (result.error) throw result.error; products = result.data;
-  $('auth').hidden = true; $('app').hidden = false; $('who').textContent = profile.nombre || profile.email; $('role-label').textContent = profile.rol.toUpperCase(); nav(); render();
+  const result = await db.from('perfiles').select('*').single();
+  if (result.error) throw result.error;
+  profile = result.data;
+  $('auth').hidden = true;
+  $('app').hidden = false;
+  $('who').textContent = profile.nombre || profile.email;
+  $('role-label').textContent = profile.rol === 'superadmin' ? 'SUPERADMIN · ENTORNO DEMO' : 'CAJERO';
+  navigation();
+  await refreshData();
 }
-function nav() {
+
+async function refreshData() {
+  $('content').innerHTML = '<section class="panel loading-state"><span class="loader"></span><h2>Cargando operación Harvest…</h2></section>';
+  try {
+    dataset = await loadAdminDataset(db, profile);
+    metrics = buildDashboardMetrics(dataset);
+    render();
+  } catch (error) {
+    $('new').hidden = true;
+    $('content').innerHTML = `<section class="panel error-state"><p class="eyebrow">Configuración pendiente</p><h2>${error.code === 'SCHEMA_PENDING' ? 'Falta aplicar la migración del entorno demo' : 'No pudimos cargar el panel'}</h2><p>${error.code === 'SCHEMA_PENDING' ? 'El acceso funciona. Ejecuta las migraciones nuevas de Supabase para habilitar ventas, consumos y métricas.' : 'Comprueba la conexión con Supabase e inténtalo nuevamente.'}</p><button class="button" id="retry-load">Reintentar</button></section>`;
+    $('retry-load').onclick = refreshData;
+  }
+}
+
+function navigation() {
   $('nav').innerHTML = Object.entries(pages[profile.rol]).map(([key, label]) => `<button class="${key === page ? 'active' : ''}" data-page="${key}">${label}</button>`).join('');
-  $('nav').onclick = event => { if (event.target.dataset.page) { page = event.target.dataset.page; nav(); render(); } };
+  $('nav').onclick = event => {
+    const next = event.target.dataset.page;
+    if (!next) return;
+    page = next;
+    navigation();
+    render();
+  };
 }
+
 function render() {
   $('title').textContent = pages[profile.rol][page];
-  if (['productos', 'inventario'].includes(page)) {
-    $('new').hidden = profile.rol !== 'superadmin';
-    $('content').innerHTML = `<section class="panel"><table><tr><th>Producto</th><th>Precio</th><th>Stock</th><th>Estado</th></tr>${products.map(product => `<tr><td>${product.nombre}</td><td>${money(product.precio)}</td><td>${product.stock_actual}</td><td>${product.disponible ? 'Disponible' : 'Oculto'}</td></tr>`).join('')}</table></section>`; return;
+  $('new').hidden = !(profile.rol === 'superadmin' && page === 'productos');
+  const renderers = {
+    resumen: () => renderSummary(metrics),
+    ventas: () => renderSales(dataset),
+    productos: () => renderProducts(dataset.productos),
+    inventario: () => renderInventory(dataset.productos),
+    proveedores: () => renderSuppliers(dataset.proveedores || []),
+    trabajadores: () => renderWorkers(dataset.trabajadores || []),
+    sueldos: () => renderPayroll(dataset.trabajadores || []),
+    finanzas: () => renderFinances(dataset.movimientos || [], metrics)
+  };
+  $('content').innerHTML = (renderers[page] || renderers.resumen)();
+  if (page === 'productos' && profile.rol === 'superadmin') {
+    $('content').onclick = event => {
+      const row = event.target.closest('[data-product-id]');
+      if (row) openProductEditor(dataset.productos.find(product => product.id === row.dataset.productId));
+    };
   }
-  $('new').hidden = true;
-  $('content').innerHTML = `<div class="metrics"><article class="metric"><span>Productos activos</span><strong>${products.filter(product => product.disponible).length}</strong></article><article class="metric"><span>Stock bajo</span><strong>${products.filter(product => product.stock_actual <= product.stock_minimo).length}</strong></article><article class="metric"><span>Ventas del día</span><strong>—</strong></article><article class="metric"><span>${profile.rol === 'superadmin' ? 'Finanzas' : 'Pedidos'}</span><strong>—</strong></article></div><section class="panel"><h2>${profile.rol === 'superadmin' ? 'Control total de Harvest' : 'Control de caja'}</h2><p>${profile.rol === 'superadmin' ? 'Administra ventas, productos, inventario, proveedores, trabajadores, sueldos, ingresos y egresos desde el menú.' : 'Consulta productos y stock del día. El registro de venta se habilita desde Ventas.'}</p></section>`;
 }
-$('login').onsubmit = async event => { event.preventDefault(); try { const credentials = Object.fromEntries(new FormData(event.target)); const result = await db.auth.signInWithPassword(credentials); if (result.error) throw result.error; await load(); } catch (error) { $('auth-msg').textContent = error.message; } };
+
+function openProductEditor(product = {}) {
+  editingProductId = product.id || null;
+  $('edit-title').textContent = editingProductId ? 'Editar producto' : 'Nuevo producto';
+  $('edit-msg').textContent = '';
+  $('fields').innerHTML = `<label>Nombre<input name="nombre" required maxlength="100" value="${attr(product.nombre)}"></label><label>Categoría<input name="categoria" required maxlength="60" value="${attr(product.categoria || 'Café')}"></label><label>Descripción<textarea name="descripcion" maxlength="240">${attr(product.descripcion)}</textarea></label><div class="form-columns"><label>Precio S/<input name="precio" type="number" min="0" step="0.10" required value="${attr(product.precio ?? '')}"></label><label>Stock<input name="stock_actual" type="number" min="0" step="1" required value="${attr(product.stock_actual ?? 0)}"></label></div><label>Stock mínimo<input name="stock_minimo" type="number" min="0" step="1" required value="${attr(product.stock_minimo ?? 0)}"></label><label class="check-field"><input name="disponible" type="checkbox" ${product.disponible !== false ? 'checked' : ''}> Disponible en la carta</label><label class="check-field"><input name="temporada" type="checkbox" ${product.temporada ? 'checked' : ''}> Producto de temporada</label>`;
+  $('editor').showModal();
+}
+
+$('edit-form').onsubmit = async event => {
+  event.preventDefault();
+  if (profile.rol !== 'superadmin') return;
+  const form = new FormData(event.currentTarget);
+  const payload = { nombre: form.get('nombre').trim(), categoria: form.get('categoria').trim(), descripcion: form.get('descripcion').trim(), precio: Number(form.get('precio')), stock_actual: Number(form.get('stock_actual')), stock_minimo: Number(form.get('stock_minimo')), disponible: form.has('disponible'), temporada: form.has('temporada') };
+  if (!payload.nombre || !payload.categoria || payload.precio < 0 || payload.stock_actual < 0 || payload.stock_minimo < 0) return $('edit-msg').textContent = 'Revisa el nombre, precio y cantidades.';
+  $('edit-msg').textContent = 'Guardando…';
+  const query = editingProductId ? db.from('productos').update(payload).eq('id', editingProductId) : db.from('productos').insert(payload);
+  const result = await query;
+  if (result.error) return $('edit-msg').textContent = result.error.message;
+  $('editor').close();
+  await refreshData();
+};
+
+$('new').onclick = () => openProductEditor();
+$('close').onclick = () => $('editor').close();
+$('login').onsubmit = async event => { event.preventDefault(); $('auth-msg').textContent = 'Ingresando…'; const credentials = Object.fromEntries(new FormData(event.target)); const result = await db.auth.signInWithPassword(credentials); if (result.error) return $('auth-msg').textContent = result.error.message; try { await load(); } catch (error) { $('auth-msg').textContent = error.message; } };
 $('show-signup').onclick = () => { $('signup-msg').textContent = ''; $('signup').showModal(); };
 $('close-signup').onclick = () => $('signup').close();
-$('signup-form').onsubmit = async event => { event.preventDefault(); const data = Object.fromEntries(new FormData(event.target)); $('signup-msg').textContent = 'Creando cuenta…'; try { const result = await db.auth.signUp({ email: data.email, password: data.password, options: { data: { nombre: data.nombre } } }); if (result.error) throw result.error; event.target.reset(); $('signup-msg').textContent = result.data.session ? 'Cuenta creada. Ya puedes ingresar.' : 'Cuenta creada. Revisa el correo para confirmar tu acceso.'; } catch (error) { $('signup-msg').textContent = error.message; } };
+$('signup-form').onsubmit = async event => { event.preventDefault(); const data = Object.fromEntries(new FormData(event.target)); $('signup-msg').textContent = 'Creando cuenta…'; const result = await db.auth.signUp({ email: data.email, password: data.password, options: { data: { nombre: data.nombre } } }); if (result.error) return $('signup-msg').textContent = result.error.message; event.target.reset(); $('signup-msg').textContent = result.data.session ? 'Cuenta creada. Ya puedes ingresar.' : 'Cuenta creada. Revisa el correo para confirmar tu acceso.'; };
 $('logout').onclick = async () => { await db.auth.signOut(); location.reload(); };
-window.addEventListener('load', () => { if (!window.HARVEST_SUPABASE_URL) return $('auth-msg').textContent = 'Configura Supabase en config.js.'; db = window.supabase.createClient(window.HARVEST_SUPABASE_URL, window.HARVEST_SUPABASE_ANON_KEY); db.auth.getSession().then(result => result.data.session && load().catch(error => $('auth-msg').textContent = error.message)); });
+
+window.addEventListener('load', () => {
+  if (!window.HARVEST_SUPABASE_URL) return $('auth-msg').textContent = 'Configura Supabase en config.js.';
+  db = window.supabase.createClient(window.HARVEST_SUPABASE_URL, window.HARVEST_SUPABASE_ANON_KEY);
+  db.auth.getSession().then(result => result.data.session && load().catch(error => $('auth-msg').textContent = error.message));
+});
