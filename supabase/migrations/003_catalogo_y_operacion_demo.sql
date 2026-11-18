@@ -47,11 +47,20 @@ alter table public.trabajadores add column if not exists es_demo boolean not nul
 alter table public.movimientos_financieros add column if not exists es_demo boolean not null default false;
 
 alter table public.detalle_ventas enable row level security;
+revoke all on table public.productos from anon;
+grant select on table public.productos to anon;
+revoke all on table public.detalle_ventas from anon, authenticated;
+grant select, insert on table public.detalle_ventas to authenticated;
 drop policy if exists productos_publicos_lectura on public.productos;
 create policy productos_publicos_lectura on public.productos for select to anon using(disponible = true and stock_actual > 0);
 drop policy if exists detalle_ventas_equipo_lectura on public.detalle_ventas;
 create policy detalle_ventas_equipo_lectura on public.detalle_ventas for select to authenticated using(true);
 drop policy if exists detalle_ventas_equipo_insertar on public.detalle_ventas;
 create policy detalle_ventas_equipo_insertar on public.detalle_ventas for insert to authenticated with check(auth.uid() is not null);
+
+revoke execute on function public.is_superadmin() from public, anon;
+grant execute on function public.is_superadmin() to authenticated;
+revoke execute on function public.reclamar_superadmin_harvest() from public, anon;
+grant execute on function public.reclamar_superadmin_harvest() to authenticated;
 
 commit;
