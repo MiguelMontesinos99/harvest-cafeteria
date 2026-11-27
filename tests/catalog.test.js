@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import { FALLBACK_PRODUCTS, isPurchasable, loadPublicCatalog, normalizeProduct } from '../public/catalog.js';
 
@@ -30,4 +31,11 @@ test('carga seis productos de respaldo ante un error remoto', async () => {
   assert.equal(result.products.length, 6);
   assert.deepEqual(result.products.map(product => product.precio), [10, 12, 14, 19, 22, 10]);
   assert.equal(FALLBACK_PRODUCTS.length, 6);
+});
+
+test('la política administrativa de productos no ejecuta is_superadmin para anon', async () => {
+  const sql = await readFile(new URL('../supabase/migrations/003_catalogo_y_operacion_demo.sql', import.meta.url), 'utf8');
+
+  assert.match(sql, /drop policy if exists productos_admin on public\.productos/i);
+  assert.match(sql, /create policy productos_admin on public\.productos for all to authenticated/i);
 });

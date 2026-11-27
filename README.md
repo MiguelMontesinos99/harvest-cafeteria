@@ -11,9 +11,20 @@ Sistema de cafetería en HTML, CSS y JavaScript puro.
 ## Configuración
 
 1. Crea un proyecto nuevo en Supabase.
-2. Ejecuta `supabase/migrations/001_harvest.sql` en el SQL Editor.
-3. Copia la URL y publishable key a `public/config.js`.
+2. Ejecuta, en orden, las migraciones `001_harvest.sql`, `002_roles.sql`, `003_catalogo_y_operacion_demo.sql` y `004_demo_noviembre_2026.sql` desde el SQL Editor.
+3. Copia la URL y la clave publicable a `public/config.js`; nunca uses una clave `service_role` en el navegador.
 4. En `public/config.js`, cambia el correo de superadmin por el primer correo autorizado.
 5. En Render, cambia `TU-PROYECTO.supabase.co` por tu dominio real de Supabase en la CSP de `render.yaml`.
+
+La migración 004 instala el entorno demo determinístico del 2 al 24 de noviembre de 2026. Consulta [docs/demo-noviembre-2026.md](docs/demo-noviembre-2026.md) para regenerarlo, verificarlo o retirarlo sin afectar registros reales.
+
+## Desarrollo y pruebas
+
+```powershell
+npm test
+node scripts/generate-demo-sql.js
+```
+
+Sirve `public/` con un servidor HTTP local; los módulos ES no funcionan correctamente abriendo `index.html` mediante `file://`.
 
 El primer usuario cuyo correo coincida con `HARVEST_SUPERADMIN_EMAIL` obtiene el rol `superadmin`; las demás cuentas empiezan como `cajero` y el superadmin puede cambiar sus roles desde Supabase.

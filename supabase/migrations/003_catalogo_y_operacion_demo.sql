@@ -51,6 +51,8 @@ revoke all on table public.productos from anon;
 grant select on table public.productos to anon;
 revoke all on table public.detalle_ventas from anon, authenticated;
 grant select, insert on table public.detalle_ventas to authenticated;
+drop policy if exists productos_admin on public.productos;
+create policy productos_admin on public.productos for all to authenticated using(public.is_superadmin()) with check(public.is_superadmin());
 drop policy if exists productos_publicos_lectura on public.productos;
 create policy productos_publicos_lectura on public.productos for select to anon using(disponible = true and stock_actual > 0);
 drop policy if exists detalle_ventas_equipo_lectura on public.detalle_ventas;
@@ -60,6 +62,23 @@ create policy detalle_ventas_equipo_insertar on public.detalle_ventas for insert
 
 revoke execute on function public.is_superadmin() from public, anon;
 grant execute on function public.is_superadmin() to authenticated;
+revoke execute on function public.reclamar_superadmin_harvest() from public, anon;
+grant execute on function public.reclamar_superadmin_harvest() to authenticated;
+revoke execute on function public.crear_perfil_harvest() from public, anon, authenticated;
+
+create or replace function public.reclamar_superadmin_harvest()
+returns boolean language plpgsql security definer set search_path=public as $$
+begin
+  if lower(coalesce(auth.jwt()->>'email','')) <> lower('miguelfeic5@gmail.com') then
+    raise exception 'Esta cuenta no está autorizada como superadmin';
+  end if;
+  if exists(select 1 from public.perfiles where rol='superadmin' and id<>auth.uid()) then
+    raise exception 'El superadmin ya fue asignado';
+  end if;
+  update public.perfiles set rol='superadmin' where id=auth.uid();
+  if not found then raise exception 'Primero crea e inicia sesión con tu cuenta Harvest'; end if;
+  return true;
+end $$;
 revoke execute on function public.reclamar_superadmin_harvest() from public, anon;
 grant execute on function public.reclamar_superadmin_harvest() to authenticated;
 
