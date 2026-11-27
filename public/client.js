@@ -1,8 +1,8 @@
+import { isPurchasable, loadPublicCatalog } from './catalog.js';
+
 const $ = id => document.getElementById(id);
 const money = value => `S/ ${Number(value).toFixed(2)}`;
-const products = [
-  ['1', 'Café americano', 'Café', 10, 'Espresso intenso, agua caliente y el toque que tú elijas.', true], ['2', 'Flat white', 'Café', 12, 'Espresso doble y leche texturizada.', true], ['3', 'Cold brew', 'Café', 14, 'Café de extracción lenta, fresco y suave.', true], ['4', 'Panini caprese', 'Brunch', 19, 'Pan artesanal, mozzarella y pesto.'], ['5', 'Pancakes de frutos', 'Brunch', 22, 'Fruta fresca, yogurt y miel.'], ['6', 'Keke de plátano', 'Dulces', 10, 'Horneado en casa cada día.']
-].map(([id, nombre, categoria, precio, descripcion, customizable = false]) => ({ id, nombre, categoria, precio, descripcion, customizable }));
+let products = [];
 let cart = [], filter = 'Todo', selectedProduct = null;
 const total = () => cart.reduce((sum, item) => sum + item.price * item.qty, 0);
 const details = item => item.options ? Object.values(item.options).flat().filter(Boolean).join(' · ') : '';
@@ -19,15 +19,51 @@ function paintCart() {
   $('cart-total').textContent = money(total()); $('checkout-details').hidden = !cart.length; $('send-order').disabled = !cart.length;
 }
 function toast(message) { const note = $('toast'); note.textContent = `✓ ${message}`; note.hidden = false; note.classList.remove('toast-visible'); requestAnimationFrame(() => note.classList.add('toast-visible')); clearTimeout(toast.timer); toast.timer = setTimeout(() => { note.classList.remove('toast-visible'); setTimeout(() => { note.hidden = true; }, 220); }, 3200); }
-function addToCart(product, options = null) {
+export async function initializeCatalog(client) {
+  const result = await loadPublicCatalog(client);
+  products = result.products;
+  return result;
+}
+
+export function validateCart(latestCatalog, currentCart) {
+  const byId = new Map(latestCatalog.map(product => [String(product.id), product]));
+  const issues = [];
+  const nextCart = currentCart.map(item => {
+    const latest = byId.get(String(item.id));
+    if (!latest || !isPurchasable(latest)) {
+      issues.push({ type: 'unavailable', id: item.id, nombre: item.nombre });
+      return { ...item };
+    }
+    const basePrice = Number(item.basePrice ?? item.precio ?? item.price);
+    if (basePrice !== Number(latest.precio)) {
+      issues.push({ type: 'price_changed', id: item.id, nombre: item.nombre, from: basePrice, to: latest.precio });
+      const extras = Number(item.price) - basePrice;
+      return { ...item, precio: latest.precio, basePrice: latest.precio, price: Number(latest.precio) + extras };
+    }
+    return { ...item };
+  });
+  return { valid: issues.length === 0, issues, cart: nextCart };
+}
+
+export async function refreshCartForCheckout(client, currentCart) {
+  const latest = await loadPublicCatalog(client);
+  if (latest.source !== 'supabase') return { status: 'offline', cart: currentCart.map(item => ({ ...item })), issues: [] };
+  const validation = validateCart(latest.products, currentCart);
+  return { status: validation.valid ? 'ready' : 'changed', ...validation };
+}
+
+export function addToCart(product, options = null) {
+  if (!isPurchasable(product)) return false;
   const extras = options?.extras || [];
   const adjustment = options ? (options.size === 'Grande' ? 3 : 0) + (options.milk === 'Leche vegetal' ? 2 : 0) + extras.reduce((sum, extra) => sum + (extra === 'Shot extra' ? 2 : extra === 'Crema batida' ? 1.5 : 0), 0) : 0;
   const key = `${product.id}-${JSON.stringify(options || {})}`, existing = cart.find(item => item.key === key);
-  if (existing) existing.qty++; else cart.push({ ...product, key, qty: 1, price: product.precio + adjustment, options });
+  if (existing) existing.qty++; else cart.push({ ...product, key, qty: 1, basePrice: product.precio, price: product.precio + adjustment, options });
   paintCart(); $('cart-count').classList.remove('count-pop'); requestAnimationFrame(() => $('cart-count').classList.add('count-pop')); toast(`${product.nombre} se añadió al carrito`);
+  return true;
 }
+if (typeof document !== 'undefined') {
 $('filters').onclick = event => { if (event.target.dataset.category) { filter = event.target.dataset.category; paint(); } };
-$('menu').onclick = event => { const product = products.find(item => item.id === event.target.dataset.add); if (!product) return; if (!product.customizable) return addToCart(product); selectedProduct = product; $('customizer-title').textContent = product.nombre; $('customizer-price').textContent = `Desde ${money(product.precio)}`; $('customizer-form').reset(); $('customizer').showModal(); };
+$('menu').onclick = event => { const product = products.find(item => item.id === event.target.dataset.add); if (!product) return; if (!product.personalizable) return addToCart(product); selectedProduct = product; $('customizer-title').textContent = product.nombre; $('customizer-price').textContent = `Desde ${money(product.precio)}`; $('customizer-form').reset(); $('customizer').showModal(); };
 $('customizer-form').onsubmit = event => { event.preventDefault(); const form = new FormData(event.currentTarget); addToCart(selectedProduct, { temperature: form.get('temperature'), size: form.get('size'), milk: form.get('milk'), sugar: form.get('sugar'), extras: form.getAll('extras') }); $('customizer').close(); };
 $('customizer-cancel').onclick = () => $('customizer').close();
 $('cart-open').onclick = () => { $('cart').hidden = false; $('cart').classList.add('cart-visible'); }; $('cart-close').onclick = () => { $('cart').classList.remove('cart-visible'); $('cart').hidden = true; };
@@ -35,9 +71,35 @@ $('cart-items').onclick = event => { const item = cart.find(entry => entry.key =
 $('service-options').onchange = () => { $('table-field').hidden = document.querySelector('input[name="service"]:checked').value !== 'En mesa'; };
 $('send-order').onclick = () => { const service = document.querySelector('input[name="service"]:checked').value; $('confirmation-summary').textContent = `${cart.reduce((sum, item) => sum + item.qty, 0)} productos · ${service} · ${money(total())}`; $('confirm-order').showModal(); };
 $('confirmation-cancel').onclick = () => $('confirm-order').close();
-$('confirmation-send').onclick = () => { const service = document.querySelector('input[name="service"]:checked').value, payment = document.querySelector('input[name="payment"]:checked').value, name = $('order-name').value.trim(), table = $('table-number').value.trim(); const lines = cart.map(item => `${item.qty} × ${item.nombre}${details(item) ? ` (${details(item)})` : ''} — ${money(item.price * item.qty)}`).join('\n'); const message = `Hola Harvest, deseo realizar un pedido.${name ? `\nCliente: ${name}` : ''}\nModalidad: ${service}${service === 'En mesa' && table ? ` · Mesa ${table}` : ''}\nPago: ${payment}\n\n${lines}\n\nTotal estimado: ${money(total())}`; $('confirm-order').close(); window.open(`https://wa.me/${window.HARVEST_WHATSAPP}?text=${encodeURIComponent(message)}`, '_blank', 'noopener'); };
+$('confirmation-send').onclick = async () => {
+  const refreshed = await refreshCartForCheckout(catalogClient, cart);
+  if (refreshed.status === 'offline') {
+    toast('No pudimos verificar el stock. Tu carrito sigue guardado; inténtalo nuevamente.');
+    return;
+  }
+  if (refreshed.status === 'changed') {
+    cart = refreshed.cart;
+    paintCart();
+    $('confirm-order').close();
+    const unavailable = refreshed.issues.some(issue => issue.type === 'unavailable');
+    toast(unavailable ? 'Un producto ya no está disponible. Revisa tu carrito.' : 'Actualizamos un precio. Revisa y confirma nuevamente.');
+    return;
+  }
+  const service = document.querySelector('input[name="service"]:checked').value, payment = document.querySelector('input[name="payment"]:checked').value, name = $('order-name').value.trim(), table = $('table-number').value.trim();
+  const lines = cart.map(item => `${item.qty} × ${item.nombre}${details(item) ? ` (${details(item)})` : ''} — ${money(item.price * item.qty)}`).join('\n');
+  const message = `Hola Harvest, deseo realizar un pedido.${name ? `\nCliente: ${name}` : ''}\nModalidad: ${service}${service === 'En mesa' && table ? ` · Mesa ${table}` : ''}\nPago: ${payment}\n\n${lines}\n\nTotal estimado: ${money(total())}`;
+  $('confirm-order').close();
+  window.open(`https://wa.me/${window.HARVEST_WHATSAPP}?text=${encodeURIComponent(message)}`, '_blank', 'noopener');
+};
 $('booking-form').onsubmit = event => { event.preventDefault(); const data = Object.fromEntries(new FormData(event.target)); const message = `Hola Harvest, deseo reservar ${data.tipo === 'salon' ? 'el salón completo' : 'una mesa'}.\nNombre: ${data.nombre}\nCelular: ${data.telefono}\nFecha: ${data.fecha} · ${data.hora}\nPersonas: ${data.personas}\nDetalle: ${data.detalle || '—'}`; window.open(`https://wa.me/${window.HARVEST_WHATSAPP}?text=${encodeURIComponent(message)}`, '_blank', 'noopener'); };
-paint(); paintCart();
+const catalogClient = window.supabase && window.HARVEST_SUPABASE_URL && window.HARVEST_SUPABASE_ANON_KEY
+  ? window.supabase.createClient(window.HARVEST_SUPABASE_URL, window.HARVEST_SUPABASE_ANON_KEY)
+  : null;
+initializeCatalog(catalogClient).then(result => {
+  paint();
+  if (result.source === 'fallback') toast('Mostramos la carta de respaldo mientras reconectamos');
+});
+paintCart();
 const cartPanel = $('cart'), cartHead = cartPanel.querySelector('.cart-head'), checkoutButton = $('send-order'), cartHint = cartPanel.querySelector(':scope > small');
 const cartScroller = document.createElement('div'); cartScroller.className = 'cart-scroll';
 [...cartPanel.children].filter(element => element !== cartHead && element !== checkoutButton && element !== cartHint).forEach(element => cartScroller.append(element));
@@ -71,4 +133,5 @@ if (menuToggle && mobileNav) {
     if (mobileNav.classList.contains('open') && !event.target.closest('header')) setMobileMenu(false);
   });
   window.matchMedia('(min-width: 761px)').addEventListener('change', event => { if (event.matches) setMobileMenu(false); });
+}
 }
