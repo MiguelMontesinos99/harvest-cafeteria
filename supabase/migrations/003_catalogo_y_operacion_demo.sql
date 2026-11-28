@@ -5,12 +5,13 @@ alter table public.productos add column if not exists codigo text;
 alter table public.productos add column if not exists personalizable boolean not null default false;
 alter table public.productos add column if not exists es_demo boolean not null default false;
 
-update public.productos set id='10000000-0000-4000-8000-000000000001',codigo='cafe-americano' where lower(nombre)=lower('Café americano');
-update public.productos set id='10000000-0000-4000-8000-000000000002',codigo='flat-white' where lower(nombre)=lower('Flat white');
-update public.productos set id='10000000-0000-4000-8000-000000000003',codigo='cold-brew' where lower(nombre)=lower('Cold brew');
-update public.productos set id='10000000-0000-4000-8000-000000000004',codigo='panini-caprese' where lower(nombre)=lower('Panini caprese');
-update public.productos set id='10000000-0000-4000-8000-000000000005',codigo='pancakes-frutos' where lower(nombre)=lower('Pancakes de frutos');
-update public.productos set id='10000000-0000-4000-8000-000000000006',codigo='keke-platano' where lower(nombre)=lower('Keke de plátano');
+create table if not exists public.configuracion_harvest(
+  id boolean primary key default true check(id),
+  superadmin_email text not null
+);
+insert into public.configuracion_harvest(id,superadmin_email)
+values(true,'miguelfeic5@gmail.com') on conflict(id) do nothing;
+revoke all on table public.configuracion_harvest from public, anon, authenticated;
 
 insert into public.productos(id,codigo,nombre,categoria,descripcion,precio,stock_actual,stock_minimo,disponible,temporada,personalizable,es_demo) values
 ('10000000-0000-4000-8000-000000000001','cafe-americano','Café americano','Café','Espresso intenso, agua caliente y el toque que tú elijas.',10,32,8,true,false,true,true),
@@ -19,7 +20,7 @@ insert into public.productos(id,codigo,nombre,categoria,descripcion,precio,stock
 ('10000000-0000-4000-8000-000000000004','panini-caprese','Panini caprese','Brunch','Pan artesanal, mozzarella y pesto.',19,14,5,true,false,false,true),
 ('10000000-0000-4000-8000-000000000005','pancakes-frutos','Pancakes de frutos','Brunch','Fruta fresca, yogurt y miel.',22,12,4,true,false,false,true),
 ('10000000-0000-4000-8000-000000000006','keke-platano','Keke de plátano','Dulces','Horneado en casa cada día.',10,16,5,true,false,false,true)
-on conflict(id) do update set codigo=excluded.codigo,nombre=excluded.nombre,categoria=excluded.categoria,descripcion=excluded.descripcion,precio=excluded.precio,stock_actual=excluded.stock_actual,stock_minimo=excluded.stock_minimo,disponible=excluded.disponible,personalizable=excluded.personalizable;
+on conflict(id) do nothing;
 
 create unique index if not exists productos_codigo_unique on public.productos(codigo) where codigo is not null;
 
@@ -69,7 +70,7 @@ revoke execute on function public.crear_perfil_harvest() from public, anon, auth
 create or replace function public.reclamar_superadmin_harvest()
 returns boolean language plpgsql security definer set search_path=public as $$
 begin
-  if lower(coalesce(auth.jwt()->>'email','')) <> lower('miguelfeic5@gmail.com') then
+  if lower(coalesce(auth.jwt()->>'email','')) <> lower((select superadmin_email from public.configuracion_harvest where id=true)) then
     raise exception 'Esta cuenta no está autorizada como superadmin';
   end if;
   if exists(select 1 from public.perfiles where rol='superadmin' and id<>auth.uid()) then

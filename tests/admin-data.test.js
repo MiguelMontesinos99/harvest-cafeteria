@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDashboardMetrics, filterSales } from '../public/admin-data.js';
+import { buildDashboardMetrics, filterSales, loadAdminDataset } from '../public/admin-data.js';
 
 const dataset = {
   ventas: [
@@ -46,4 +46,31 @@ test('devuelve métricas seguras para un dataset vacío', () => {
   assert.equal(metrics.ticketPromedioCentimos, 0);
   assert.deepEqual(metrics.ventasPorDia, []);
   assert.deepEqual(metrics.productos, []);
+});
+
+test('agrupa fechas y horas en America Lima aunque Supabase entregue UTC', () => {
+  const metrics = buildDashboardMetrics({ ventas: [
+    { total: 10, clientes: 1, mesa: 1, canal: 'mesa', created_at: '2026-11-09T03:30:00Z' }
+  ], detalles: [], movimientos: [] });
+  assert.deepEqual(metrics.ventasPorDia, [{ fecha: '2026-11-08', totalCentimos: 1000 }]);
+  assert.deepEqual(metrics.ventasPorHora, [{ hora: 22, pedidos: 1 }]);
+});
+
+test('loadAdminDataset pagina más de mil ventas y limita el escenario demo', async () => {
+  const tables = {
+    productos: [{ id: 'p1' }],
+    ventas: Array.from({ length: 1034 }, (_, index) => ({ id: `v${index}`, es_demo: true })),
+    detalle_ventas: Array.from({ length: 1608 }, (_, index) => ({ id: `d${index}`, es_demo: true }))
+  };
+  const calls = [];
+  const client = { from(table) { const filters = []; return {
+    select() { return this; }, order() { return this; }, eq(...args) { filters.push(['eq', ...args]); return this; },
+    gte(...args) { filters.push(['gte', ...args]); return this; }, lt(...args) { filters.push(['lt', ...args]); return this; },
+    async range(from, to) { calls.push({ table, from, to, filters }); return { data: tables[table].slice(from, to + 1), error: null }; }
+  }; } };
+  const result = await loadAdminDataset(client, { rol: 'cajero' });
+  assert.equal(result.ventas.length, 1034);
+  assert.equal(result.detalles.length, 1608);
+  assert.ok(calls.some(call => call.table === 'ventas' && call.from === 1000));
+  assert.ok(calls.filter(call => call.table === 'ventas').every(call => call.filters.some(filter => filter[0] === 'eq' && filter[1] === 'es_demo' && filter[2] === true)));
 });

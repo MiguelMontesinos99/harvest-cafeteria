@@ -1,10 +1,10 @@
 -- Generado por scripts/demo-noviembre-2026.js. No editar manualmente.
 begin;
 
-delete from public.ventas where es_demo = true and created_at >= '2026-11-02' and created_at < '2026-11-25';
+delete from public.ventas where es_demo = true and (created_at at time zone 'America/Lima')::date between '2026-11-02' and '2026-11-24';
 delete from public.movimientos_financieros where es_demo = true and fecha between '2026-11-02' and '2026-11-24';
-delete from public.proveedores where es_demo = true;
-delete from public.trabajadores where es_demo = true;
+delete from public.proveedores where id in ('40000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000002','40000000-0000-4000-8000-000000000003') and es_demo = true;
+delete from public.trabajadores where id in ('50000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000002','50000000-0000-4000-8000-000000000003','50000000-0000-4000-8000-000000000004','50000000-0000-4000-8000-000000000005') and es_demo = true;
 
 insert into public.proveedores(id,nombre,telefono,contacto,activo,es_demo) values
 ('40000000-0000-4000-8000-000000000001','Café Norte','999 218 410','Andrea Salas',true,true),

@@ -17,7 +17,7 @@ const bars = (items, labelOf, valueOf, formatValue) => {
   }).join('')}</div>`;
 };
 
-export function renderSummary(metrics) {
+export function renderSummary(metrics, { showFinancials = true } = {}) {
   const payments = Object.entries(metrics.metodosPago || {}).map(([name, count]) => ({ name, count }));
   return `<aside class="demo-banner"><b>Entorno demo</b><span>Operación simulada hasta el 24/11/2026</span></aside>
     <div class="metrics metrics-wide">
@@ -25,7 +25,7 @@ export function renderSummary(metrics) {
       ${metric('Pedidos', metrics.pedidos)}
       ${metric('Clientes atendidos', metrics.clientes)}
       ${metric('Ticket promedio', moneyFromCents(metrics.ticketPromedioCentimos))}
-      ${metric('Utilidad estimada', moneyFromCents(metrics.utilidadCentimos))}
+      ${showFinancials ? metric('Utilidad estimada', moneyFromCents(metrics.utilidadCentimos)) : ''}
     </div>
     <div class="dashboard-grid">
       <section class="panel panel-wide"><header class="panel-title"><div><p class="eyebrow">Tendencia</p><h2>Ventas por día</h2></div></header>${bars(metrics.ventasPorDia || [], item => item.fecha.slice(8, 10), item => item.totalCentimos, moneyFromCents)}</section>
@@ -41,7 +41,7 @@ export function renderSales(dataset) {
   const detailsBySale = Map.groupBy(dataset.detalles || [], item => item.venta_id);
   return `<section class="panel table-panel"><div class="table-heading"><div><p class="eyebrow">Historial</p><h2>Pedidos registrados</h2></div><span>${sales.length} ventas</span></div><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Mesa</th><th>Consumo</th><th>Pago</th><th>Total</th></tr></thead><tbody>${sales.map(sale => {
     const details = detailsBySale.get(sale.id) || [];
-    const consumption = details.map(item => `${item.cantidad} × ${item.producto?.nombre || item.producto_nombre || 'Producto'}`).join('<br>') || 'Sin detalle';
+    const consumption = details.map(item => `${Number(item.cantidad) || 0} × ${escapeHtml(item.producto?.nombre || item.producto_nombre || 'Producto')}`).join('<br>') || 'Sin detalle';
     return `<tr><td><b>${date(sale.created_at)}</b><small>${time(sale.created_at)}</small></td><td>${sale.mesa ? `Mesa ${sale.mesa}` : 'Para llevar'}<small>${sale.clientes || 1} clientes</small></td><td>${consumption}</td><td><span class="payment">${escapeHtml(titleCase(sale.metodo_pago))}</span></td><td><b>${money(sale.total)}</b></td></tr>`;
   }).join('')}</tbody></table></div></section>`;
 }

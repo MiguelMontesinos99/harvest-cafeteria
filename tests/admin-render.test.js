@@ -37,6 +37,12 @@ test('resumen muestra identidad demo e indicadores decisivos', () => {
   assert.match(html, /Mesa 4/);
 });
 
+test('resumen de cajero no presenta utilidad sin cargar egresos', () => {
+  const html = renderSummary(metrics, { showFinancials: false });
+  assert.doesNotMatch(html, /Utilidad estimada/);
+  assert.match(html, /Ventas acumuladas/);
+});
+
 test('ventas muestra fecha, mesa, consumos, pago y total', () => {
   const html = renderSales(dataset);
   assert.match(html, /02\/11\/2026/);
@@ -44,6 +50,14 @@ test('ventas muestra fecha, mesa, consumos, pago y total', () => {
   assert.match(html, /2 × Flat white/);
   assert.match(html, /Yape/);
   assert.match(html, /S\/ 30\.00/);
+});
+
+test('ventas escapa nombres de productos provenientes del catálogo', () => {
+  const html = renderSales({ ventas: [{ id: 'v1', created_at: '2026-11-02T12:00:00-05:00', total: 10 }], detalles: [
+    { venta_id: 'v1', cantidad: 1, producto: { nombre: '<img src=x onerror=alert(1)>' } }
+  ] });
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /&lt;img/);
 });
 
 test('todas las secciones administrativas renderizan datos reales', () => {

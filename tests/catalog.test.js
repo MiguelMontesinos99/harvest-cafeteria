@@ -33,9 +33,21 @@ test('carga seis productos de respaldo ante un error remoto', async () => {
   assert.equal(FALLBACK_PRODUCTS.length, 6);
 });
 
+test('una carta remota vacía permanece vacía y no activa el respaldo', async () => {
+  const result = await loadPublicCatalog({
+    from: () => ({ select: () => ({ order: async () => ({ data: [], error: null }) }) })
+  });
+  assert.equal(result.source, 'supabase');
+  assert.deepEqual(result.products, []);
+});
+
 test('la política administrativa de productos no ejecuta is_superadmin para anon', async () => {
   const sql = await readFile(new URL('../supabase/migrations/003_catalogo_y_operacion_demo.sql', import.meta.url), 'utf8');
 
   assert.match(sql, /drop policy if exists productos_admin on public\.productos/i);
   assert.match(sql, /create policy productos_admin on public\.productos for all to authenticated/i);
+  assert.doesNotMatch(sql, /update public\.productos set id=/i);
+  assert.match(sql, /on conflict\(id\) do nothing/i);
+  assert.match(sql, /create table if not exists public\.configuracion_harvest/i);
+  assert.match(sql, /select superadmin_email from public\.configuracion_harvest/i);
 });

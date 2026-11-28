@@ -88,3 +88,13 @@ test('refreshCartForCheckout exige reconfirmar cuando cambia disponibilidad o pr
   assert.equal(result.cart[0].price, 12);
   assert.equal(result.issues[0].type, 'price_changed');
 });
+
+test('validateCart suma variantes y bloquea cantidades mayores al stock', () => {
+  const cart = [
+    { id: available.id, nombre: available.nombre, price: 10, qty: 1, key: 'small' },
+    { id: available.id, nombre: available.nombre, price: 12, qty: 2, key: 'large' }
+  ];
+  const result = validateCart([{ ...available, stock_actual: 2 }], cart);
+  assert.equal(result.valid, false);
+  assert.equal(result.issues[0].type, 'insufficient_stock');
+});

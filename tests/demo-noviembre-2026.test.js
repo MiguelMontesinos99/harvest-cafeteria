@@ -41,4 +41,7 @@ test('la semilla SQL es determinística e idempotente y no borra datos reales', 
   assert.doesNotMatch(sql, /delete from public\.ventas\s*;/i);
   assert.match(sql, /2026-11-24/);
   assert.match(sql, /insert into public\.detalle_ventas/);
+  assert.match(sql, /created_at at time zone 'America\/Lima'/);
+  assert.doesNotMatch(sql, /delete from public\.proveedores where es_demo = true;/i);
+  assert.doesNotMatch(sql, /delete from public\.trabajadores where es_demo = true;/i);
 });

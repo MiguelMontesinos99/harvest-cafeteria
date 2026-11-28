@@ -37,7 +37,6 @@ export async function loadPublicCatalog(client) {
       .order('nombre');
     if (error) throw error;
     const products = (data ?? []).map(normalizeProduct).filter(isPurchasable);
-    if (!products.length) throw new Error('Catálogo remoto vacío');
     return { products, source: 'supabase' };
   } catch (error) {
     return { products: FALLBACK_PRODUCTS.map(product => ({ ...product })), source: 'fallback', error };

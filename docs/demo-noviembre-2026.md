@@ -61,12 +61,17 @@ Ejecuta la limpieza dentro de una transacci√≥n. El orden respeta las claves for√
 
 ```sql
 begin;
-delete from public.detalle_ventas where es_demo = true;
-delete from public.ventas where es_demo = true;
-delete from public.movimientos_financieros where es_demo = true;
-delete from public.proveedores where es_demo = true;
-delete from public.trabajadores where es_demo = true;
-delete from public.productos where es_demo = true;
+delete from public.ventas
+where es_demo = true
+  and (created_at at time zone 'America/Lima')::date between '2026-11-02' and '2026-11-24';
+delete from public.movimientos_financieros
+where es_demo = true and fecha between '2026-11-02' and '2026-11-24';
+delete from public.proveedores
+where es_demo = true and id::text like '40000000-0000-4000-8000-%';
+delete from public.trabajadores
+where es_demo = true and id::text like '50000000-0000-4000-8000-%';
+delete from public.productos
+where es_demo = true and id::text like '10000000-0000-4000-8000-%';
 commit;
 ```
 

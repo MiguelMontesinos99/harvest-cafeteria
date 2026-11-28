@@ -2,20 +2,21 @@ import { isPurchasable, loadPublicCatalog } from './catalog.js';
 
 const $ = id => document.getElementById(id);
 const money = value => `S/ ${Number(value).toFixed(2)}`;
+const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
 let products = [];
 let cart = [], filter = 'Todo', selectedProduct = null;
-const total = () => cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+const total = (items = cart) => items.reduce((sum, item) => sum + item.price * item.qty, 0);
 const details = item => item.options ? Object.values(item.options).flat().filter(Boolean).join(' · ') : '';
 
 function paint() {
   const categories = ['Todo', ...new Set(products.map(product => product.categoria))];
   $('filters').innerHTML = categories.map(category => `<button class="${category === filter ? 'active' : ''}" data-category="${category}">${category}</button>`).join('');
-  $('menu').innerHTML = products.filter(product => filter === 'Todo' || product.categoria === filter).map(product => `<article class="product"><span class="tag">${product.categoria}</span><h3>${product.nombre}</h3><p>${product.descripcion}</p><footer><strong>${money(product.precio)}</strong><button data-add="${product.id}" aria-label="Añadir ${product.nombre}">Añadir +</button></footer></article>`).join('');
+  $('menu').innerHTML = products.filter(product => filter === 'Todo' || product.categoria === filter).map(product => `<article class="product"><span class="tag">${escapeHtml(product.categoria)}</span><h3>${escapeHtml(product.nombre)}</h3><p>${escapeHtml(product.descripcion)}</p><footer><strong>${money(product.precio)}</strong><button data-add="${escapeHtml(product.id)}" aria-label="Añadir ${escapeHtml(product.nombre)}">Añadir +</button></footer></article>`).join('');
 }
 function paintCart() {
   const quantity = cart.reduce((sum, item) => sum + item.qty, 0);
   $('cart-count').textContent = quantity;
-  $('cart-items').innerHTML = cart.map(item => `<div class="cart-row"><span><b>${item.qty} × ${item.nombre}</b>${details(item) ? `<small>${details(item)}</small>` : ''}<small>${money(item.price * item.qty)}</small></span><button data-remove="${item.key}" aria-label="Quitar ${item.nombre}">Quitar</button></div>`).join('') || '<p class="empty-cart">Aún no agregaste productos.</p>';
+  $('cart-items').innerHTML = cart.map(item => `<div class="cart-row"><span><b>${item.qty} × ${escapeHtml(item.nombre)}</b>${details(item) ? `<small>${escapeHtml(details(item))}</small>` : ''}<small>${money(item.price * item.qty)}</small></span><button data-remove="${escapeHtml(item.key)}" aria-label="Quitar ${escapeHtml(item.nombre)}">Quitar</button></div>`).join('') || '<p class="empty-cart">Aún no agregaste productos.</p>';
   $('cart-total').textContent = money(total()); $('checkout-details').hidden = !cart.length; $('send-order').disabled = !cart.length;
 }
 function toast(message) { const note = $('toast'); note.textContent = `✓ ${message}`; note.hidden = false; note.classList.remove('toast-visible'); requestAnimationFrame(() => note.classList.add('toast-visible')); clearTimeout(toast.timer); toast.timer = setTimeout(() => { note.classList.remove('toast-visible'); setTimeout(() => { note.hidden = true; }, 220); }, 3200); }
@@ -28,10 +29,16 @@ export async function initializeCatalog(client) {
 export function validateCart(latestCatalog, currentCart) {
   const byId = new Map(latestCatalog.map(product => [String(product.id), product]));
   const issues = [];
+  const requested = new Map();
+  for (const item of currentCart) requested.set(String(item.id), (requested.get(String(item.id)) || 0) + Number(item.qty || 0));
   const nextCart = currentCart.map(item => {
     const latest = byId.get(String(item.id));
     if (!latest || !isPurchasable(latest)) {
       issues.push({ type: 'unavailable', id: item.id, nombre: item.nombre });
+      return null;
+    }
+    if (requested.get(String(item.id)) > Number(latest.stock_actual)) {
+      if (!issues.some(issue => issue.type === 'insufficient_stock' && issue.id === item.id)) issues.push({ type: 'insufficient_stock', id: item.id, nombre: item.nombre });
       return { ...item };
     }
     const basePrice = Number(item.basePrice ?? item.precio ?? item.price);
@@ -41,7 +48,7 @@ export function validateCart(latestCatalog, currentCart) {
       return { ...item, precio: latest.precio, basePrice: latest.precio, price: Number(latest.precio) + extras };
     }
     return { ...item };
-  });
+  }).filter(Boolean);
   return { valid: issues.length === 0, issues, cart: nextCart };
 }
 
@@ -72,7 +79,15 @@ $('service-options').onchange = () => { $('table-field').hidden = document.query
 $('send-order').onclick = () => { const service = document.querySelector('input[name="service"]:checked').value; $('confirmation-summary').textContent = `${cart.reduce((sum, item) => sum + item.qty, 0)} productos · ${service} · ${money(total())}`; $('confirm-order').showModal(); };
 $('confirmation-cancel').onclick = () => $('confirm-order').close();
 $('confirmation-send').onclick = async () => {
-  const refreshed = await refreshCartForCheckout(catalogClient, cart);
+  const snapshot = cart.map(item => structuredClone(item));
+  const signature = JSON.stringify(snapshot.map(item => [item.key, item.qty]));
+  $('confirmation-send').disabled = true;
+  const refreshed = await refreshCartForCheckout(catalogClient, snapshot);
+  $('confirmation-send').disabled = false;
+  if (!$('confirm-order').open || signature !== JSON.stringify(cart.map(item => [item.key, item.qty]))) {
+    toast('El carrito cambió durante la verificación. Confirma nuevamente.');
+    return;
+  }
   if (refreshed.status === 'offline') {
     toast('No pudimos verificar el stock. Tu carrito sigue guardado; inténtalo nuevamente.');
     return;
@@ -86,8 +101,9 @@ $('confirmation-send').onclick = async () => {
     return;
   }
   const service = document.querySelector('input[name="service"]:checked').value, payment = document.querySelector('input[name="payment"]:checked').value, name = $('order-name').value.trim(), table = $('table-number').value.trim();
-  const lines = cart.map(item => `${item.qty} × ${item.nombre}${details(item) ? ` (${details(item)})` : ''} — ${money(item.price * item.qty)}`).join('\n');
-  const message = `Hola Harvest, deseo realizar un pedido.${name ? `\nCliente: ${name}` : ''}\nModalidad: ${service}${service === 'En mesa' && table ? ` · Mesa ${table}` : ''}\nPago: ${payment}\n\n${lines}\n\nTotal estimado: ${money(total())}`;
+  const validatedCart = refreshed.cart;
+  const lines = validatedCart.map(item => `${item.qty} × ${item.nombre}${details(item) ? ` (${details(item)})` : ''} — ${money(item.price * item.qty)}`).join('\n');
+  const message = `Hola Harvest, deseo realizar un pedido.${name ? `\nCliente: ${name}` : ''}\nModalidad: ${service}${service === 'En mesa' && table ? ` · Mesa ${table}` : ''}\nPago: ${payment}\n\n${lines}\n\nTotal estimado: ${money(total(validatedCart))}`;
   $('confirm-order').close();
   window.open(`https://wa.me/${window.HARVEST_WHATSAPP}?text=${encodeURIComponent(message)}`, '_blank', 'noopener');
 };

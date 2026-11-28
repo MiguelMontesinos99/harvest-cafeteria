@@ -1,4 +1,9 @@
 const toCents = value => Math.round(Number(value || 0) * 100);
+const limaParts = value => Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23'
+}).formatToParts(new Date(value)).filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+const limaDate = value => { const p = limaParts(value); return `${p.year}-${p.month}-${p.day}`; };
+const limaHour = value => Number(limaParts(value).hour);
 
 const groupSorted = (items, keyOf, valueOf) => {
   const grouped = new Map();
@@ -33,7 +38,7 @@ export function buildDashboardMetrics(dataset = {}) {
   }
 
   const mesas = new Map();
-  for (const venta of ventas.filter(item => item.mesa != null)) {
+  for (const venta of ventas.filter(item => item.canal !== 'para_llevar' && item.mesa != null)) {
     const current = mesas.get(Number(venta.mesa)) || { mesa: Number(venta.mesa), pedidos: 0, clientes: 0, ventasCentimos: 0 };
     current.pedidos += 1;
     current.clientes += Number(venta.clientes || 0);
@@ -57,17 +62,17 @@ export function buildDashboardMetrics(dataset = {}) {
     metodosPago,
     productos: [...productos.values()].sort((a, b) => b.cantidad - a.cantidad || a.nombre.localeCompare(b.nombre)),
     mesas: [...mesas.values()].sort((a, b) => b.pedidos - a.pedidos || a.mesa - b.mesa),
-    ventasPorDia: groupSorted(ventas, venta => venta.created_at?.slice(0, 10) || '', venta => toCents(venta.total))
+    ventasPorDia: groupSorted(ventas, venta => venta.created_at ? limaDate(venta.created_at) : '', venta => toCents(venta.total))
       .filter(([fecha]) => fecha)
       .map(([fecha, totalCentimos]) => ({ fecha, totalCentimos })),
-    ventasPorHora: groupSorted(ventas, venta => new Date(venta.created_at).getHours(), () => 1)
+    ventasPorHora: groupSorted(ventas, venta => limaHour(venta.created_at), () => 1)
       .map(([hora, pedidos]) => ({ hora: Number(hora), pedidos }))
   };
 }
 
 export function filterSales(dataset = {}, filters = {}) {
   return [...(dataset.ventas || [])].filter(venta => {
-    if (filters.fecha && !venta.created_at?.startsWith(filters.fecha)) return false;
+    if (filters.fecha && (!venta.created_at || limaDate(venta.created_at) !== filters.fecha)) return false;
     if (filters.metodoPago && venta.metodo_pago !== filters.metodoPago) return false;
     if (filters.mesa != null && Number(venta.mesa) !== Number(filters.mesa)) return false;
     return true;
@@ -75,16 +80,25 @@ export function filterSales(dataset = {}, filters = {}) {
 }
 
 export async function loadAdminDataset(client, profile) {
+  const allPages = async makeQuery => {
+    const rows = [];
+    for (let from = 0; ; from += 1000) {
+      const result = await makeQuery().range(from, from + 999);
+      if (result.error) return result;
+      rows.push(...(result.data || []));
+      if ((result.data || []).length < 1000) return { data: rows, error: null };
+    }
+  };
   const requests = [
-    client.from('productos').select('*').order('nombre'),
-    client.from('ventas').select('*').order('created_at', { ascending: false }),
-    client.from('detalle_ventas').select('*, producto:productos(nombre)').order('created_at', { ascending: false })
+    allPages(() => client.from('productos').select('*').order('nombre')),
+    allPages(() => client.from('ventas').select('*').eq('es_demo', true).gte('created_at', '2026-11-02T00:00:00-05:00').lt('created_at', '2026-11-25T00:00:00-05:00').order('created_at', { ascending: false })),
+    allPages(() => client.from('detalle_ventas').select('*, producto:productos(nombre)').eq('es_demo', true).gte('created_at', '2026-11-02T00:00:00-05:00').lt('created_at', '2026-11-25T00:00:00-05:00').order('created_at', { ascending: false }))
   ];
   if (profile?.rol === 'superadmin') {
     requests.push(
-      client.from('proveedores').select('*').order('nombre'),
-      client.from('trabajadores').select('*').order('nombre'),
-      client.from('movimientos_financieros').select('*').order('fecha', { ascending: false })
+      allPages(() => client.from('proveedores').select('*').eq('es_demo', true).order('nombre')),
+      allPages(() => client.from('trabajadores').select('*').eq('es_demo', true).order('nombre')),
+      allPages(() => client.from('movimientos_financieros').select('*').eq('es_demo', true).gte('fecha', '2026-11-02').lte('fecha', '2026-11-24').order('fecha', { ascending: false }))
     );
   }
   const results = await Promise.all(requests);

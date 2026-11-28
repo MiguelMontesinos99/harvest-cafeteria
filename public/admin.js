@@ -14,6 +14,7 @@ let dataset = { productos: [], ventas: [], detalles: [], proveedores: [], trabaj
 let metrics = buildDashboardMetrics(dataset);
 let page = 'resumen';
 let editingProductId = null;
+let dataReady = false;
 
 async function load() {
   const session = await db.auth.getSession();
@@ -33,10 +34,12 @@ async function load() {
 }
 
 async function refreshData() {
+  dataReady = false;
   $('content').innerHTML = '<section class="panel loading-state"><span class="loader"></span><h2>Cargando operación Harvest…</h2></section>';
   try {
     dataset = await loadAdminDataset(db, profile);
     metrics = buildDashboardMetrics(dataset);
+    dataReady = true;
     render();
   } catch (error) {
     $('new').hidden = true;
@@ -50,6 +53,7 @@ function navigation() {
   $('nav').onclick = event => {
     const next = event.target.dataset.page;
     if (!next) return;
+    if (!dataReady) return;
     page = next;
     navigation();
     render();
@@ -60,7 +64,7 @@ function render() {
   $('title').textContent = pages[profile.rol][page];
   $('new').hidden = !(profile.rol === 'superadmin' && page === 'productos');
   const renderers = {
-    resumen: () => renderSummary(metrics),
+    resumen: () => renderSummary(metrics, { showFinancials: profile.rol === 'superadmin' }),
     ventas: () => renderSales(dataset),
     productos: () => renderProducts(dataset.productos),
     inventario: () => renderInventory(dataset.productos),
