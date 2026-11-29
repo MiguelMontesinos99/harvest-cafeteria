@@ -4,10 +4,11 @@ import { loadCashierOrders, runCashierAction, subscribeCashierOrders } from './c
 import { renderCashierBoard } from './cashier-render.js';
 import { loadKitchenOrders, subscribeKitchenOrders, updateKitchenOrder } from './kitchen-data.js';
 import { renderKitchenBoard } from './kitchen-render.js';
+import { loadOperationsReport, renderOperationsReport } from './operations-report.js';
 
 const $ = id => document.getElementById(id);
 const pages = {
-  superadmin: { resumen: 'Resumen', caja: 'Caja', cocina: 'Cocina', ventas: 'Ventas', productos: 'Productos', inventario: 'Inventario', proveedores: 'Proveedores', trabajadores: 'Trabajadores', sueldos: 'Sueldos', finanzas: 'Finanzas' },
+  superadmin: { hoy: 'Hoy', caja: 'Caja', cocina: 'Cocina', pedidos: 'Pedidos', historico: 'Histórico', bitacora: 'Bitácora', resumen: 'Demo anterior', ventas: 'Ventas demo', productos: 'Productos', inventario: 'Inventario', proveedores: 'Proveedores', trabajadores: 'Trabajadores', sueldos: 'Sueldos', finanzas: 'Finanzas' },
   cajero: { caja: 'Caja', resumen: 'Mi turno', ventas: 'Ventas', productos: 'Stock y productos' },
   cocina: { cocina: 'Cocina' }
 };
@@ -28,6 +29,10 @@ let kitchenOrders = [];
 let kitchenLoading = false;
 let kitchenError = '';
 let stopKitchenRealtime = null;
+let operations = { pedidos: [], eventos: [] };
+let operationsLoading = false;
+let operationsError = '';
+const reportPages = new Set(['hoy', 'pedidos', 'historico', 'bitacora']);
 
 async function load() {
   const session = await db.auth.getSession();
@@ -38,6 +43,7 @@ async function load() {
   const result = await db.from('perfiles').select('*').single();
   if (result.error) throw result.error;
   profile = result.data;
+  if (profile.rol === 'superadmin') page = 'hoy';
   if (profile.rol === 'cajero') page = 'caja';
   if (profile.rol === 'cocina') page = 'cocina';
   $('auth').hidden = true;
@@ -53,12 +59,30 @@ async function load() {
     stopCashierRealtime?.();
     stopCashierRealtime = subscribeCashierOrders(db, () => page === 'caja' ? refreshCashier() : null);
     if (page === 'caja') await refreshCashier();
+    if (reportPages.has(page)) await refreshOperations();
   }
   if (['cocina', 'superadmin'].includes(profile.rol)) {
     stopKitchenRealtime?.();
     stopKitchenRealtime = subscribeKitchenOrders(db, () => page === 'cocina' ? refreshKitchen() : null);
     if (page === 'cocina' && profile.rol !== 'cocina') await refreshKitchen();
   }
+}
+
+function limaToday() {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+async function refreshOperations(filters = null) {
+  operationsLoading = true;
+  operationsError = '';
+  if (reportPages.has(page)) $('content').innerHTML = renderOperationsReport(operations, { view: page, loading: true });
+  const effectiveFilters = filters || (page === 'hoy' ? { desde: limaToday(), hasta: limaToday() } : {});
+  try { operations = await loadOperationsReport(db, effectiveFilters); }
+  catch (error) { operationsError = error.message; }
+  operationsLoading = false;
+  if (reportPages.has(page)) render();
 }
 
 async function refreshCashier(filters = {}) {
@@ -104,7 +128,7 @@ function navigation() {
     if (!dataReady) return;
     page = next;
     navigation();
-    if (page === 'caja') refreshCashier(); else if (page === 'cocina') refreshKitchen(); else render();
+    if (page === 'caja') refreshCashier(); else if (page === 'cocina') refreshKitchen(); else if (reportPages.has(page)) refreshOperations(); else render();
   };
 }
 
@@ -125,12 +149,22 @@ function render() {
     ? renderCashierBoard({ orders: cashierOrders, role: profile.rol, loading: cashierLoading, error: cashierError })
     : page === 'cocina'
       ? renderKitchenBoard({ orders: kitchenOrders, loading: kitchenLoading, error: kitchenError })
-      : (renderers[page] || renderers.resumen)();
+      : reportPages.has(page)
+        ? renderOperationsReport(operations, { view: page, loading: operationsLoading, error: operationsError })
+        : (renderers[page] || renderers.resumen)();
   if (page === 'caja') {
     $('content').onclick = handleCashierClick;
     $('content').onchange = event => event.target.id === 'cashier-search' && refreshCashier({ codigo: event.target.value });
   }
   if (page === 'cocina') $('content').onclick = handleKitchenClick;
+  if (reportPages.has(page)) {
+    $('content').onclick = event => event.target.closest('[data-report-action="reload"]') && refreshOperations();
+    const form = $('report-filters');
+    if (form) form.onsubmit = event => {
+      event.preventDefault();
+      refreshOperations(Object.fromEntries([...new FormData(form)].filter(([, value]) => value)));
+    };
+  }
   if (page === 'productos' && profile.rol === 'superadmin') {
     $('content').onclick = event => {
       const row = event.target.closest('[data-product-id]');
