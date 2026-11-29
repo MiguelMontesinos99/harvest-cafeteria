@@ -301,10 +301,6 @@
 
         </label>
 
-
-
-
-
         <!-- Número telefónico -->
         <label>
 
@@ -1233,6 +1229,27 @@
 
 
 
+        <label>
+
+
+            Tu celular
+
+
+            <input
+                id="order-phone"
+                type="tel"
+                inputmode="tel"
+                maxlength="30"
+                autocomplete="tel"
+                placeholder="Ej. 999 111 222"
+                required
+            >
+
+
+        </label>
+
+
+
 
 
         <!-- Opciones del servicio -->
@@ -1913,10 +1930,19 @@
 
     <p class="confirm-note">
 
-        Abriremos WhatsApp con el detalle completo
-        para que lo confirmes con Harvest.
+        Primero registraremos el pedido en Caja. Luego abriremos WhatsApp
+        para que coordines manualmente con Harvest.
 
     </p>
+
+    <section id="order-result" class="order-result" hidden aria-live="polite">
+        <strong id="order-result-code"></strong>
+        <p id="order-result-message"></p>
+        <div>
+            <button class="button" id="retry-whatsapp" type="button">Abrir WhatsApp</button>
+            <button class="button secondary" id="copy-order-message" type="button">Copiar mensaje</button>
+        </div>
+    </section>
 
 
 
@@ -1950,9 +1976,10 @@
         <button
             class="button"
             id="confirmation-send"
+            type="button"
         >
 
-            Sí, abrir WhatsApp
+            Registrar y abrir WhatsApp
 
 
         </button>

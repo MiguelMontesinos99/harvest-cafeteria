@@ -1,10 +1,12 @@
 import { isPurchasable, loadPublicCatalog } from './catalog.js';
+import { buildOrderPayload, buildWhatsAppMessage, createCustomerOrder, retryWhatsApp } from './customer-order.js';
 
 const $ = id => document.getElementById(id);
 const money = value => `S/ ${Number(value).toFixed(2)}`;
 const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
 let products = [];
 let cart = [], filter = 'Todo', selectedProduct = null;
+let registeredOrder = null;
 const total = (items = cart) => items.reduce((sum, item) => sum + item.price * item.qty, 0);
 const details = item => item.options ? Object.values(item.options).flat().filter(Boolean).join(' · ') : '';
 
@@ -76,23 +78,48 @@ $('customizer-cancel').onclick = () => $('customizer').close();
 $('cart-open').onclick = () => { $('cart').hidden = false; $('cart').classList.add('cart-visible'); }; $('cart-close').onclick = () => { $('cart').classList.remove('cart-visible'); $('cart').hidden = true; };
 $('cart-items').onclick = event => { const item = cart.find(entry => entry.key === event.target.dataset.remove); if (!item) return; if (item.qty > 1) item.qty--; else cart = cart.filter(entry => entry !== item); paintCart(); };
 $('service-options').onchange = () => { $('table-field').hidden = document.querySelector('input[name="service"]:checked').value !== 'En mesa'; };
-$('send-order').onclick = () => { const service = document.querySelector('input[name="service"]:checked').value; $('confirmation-summary').textContent = `${cart.reduce((sum, item) => sum + item.qty, 0)} productos · ${service} · ${money(total())}`; $('confirm-order').showModal(); };
+$('send-order').onclick = () => {
+  const service = document.querySelector('input[name="service"]:checked').value;
+  registeredOrder = null;
+  $('confirm-order').classList.remove('order-complete');
+  $('order-result').hidden = true;
+  $('confirmation-cancel').hidden = false;
+  $('confirmation-send').hidden = false;
+  $('confirmation-summary').textContent = `${cart.reduce((sum, item) => sum + item.qty, 0)} productos · ${service} · ${money(total())}`;
+  $('confirm-order').showModal();
+};
 $('confirmation-cancel').onclick = () => $('confirm-order').close();
 $('confirmation-send').onclick = async () => {
   const snapshot = cart.map(item => structuredClone(item));
   const signature = JSON.stringify(snapshot.map(item => [item.key, item.qty]));
+  const service = document.querySelector('input[name="service"]:checked').value;
+  const phone = $('order-phone').value.trim();
+  const table = $('table-number').value.trim();
+  if (!phone) { toast('Ingresa tu celular para que Caja identifique el pedido.'); $('order-phone').focus(); return; }
+  if (service === 'En mesa' && !table) { toast('Ingresa el número de mesa.'); $('table-number').focus(); return; }
+  const pendingPopup = window.open('', '_blank');
+  if (pendingPopup) {
+    pendingPopup.opener = null;
+    pendingPopup.document.title = 'Registrando pedido…';
+    pendingPopup.document.body.textContent = 'Registrando tu pedido en Caja…';
+  }
   $('confirmation-send').disabled = true;
-  const refreshed = await refreshCartForCheckout(catalogClient, snapshot);
+  let refreshed;
+  try { refreshed = await refreshCartForCheckout(catalogClient, snapshot); }
+  catch { refreshed = { status: 'offline' }; }
   $('confirmation-send').disabled = false;
   if (!$('confirm-order').open || signature !== JSON.stringify(cart.map(item => [item.key, item.qty]))) {
+    pendingPopup?.close();
     toast('El carrito cambió durante la verificación. Confirma nuevamente.');
     return;
   }
   if (refreshed.status === 'offline') {
+    pendingPopup?.close();
     toast('No pudimos verificar el stock. Tu carrito sigue guardado; inténtalo nuevamente.');
     return;
   }
   if (refreshed.status === 'changed') {
+    pendingPopup?.close();
     cart = refreshed.cart;
     paintCart();
     $('confirm-order').close();
@@ -100,12 +127,47 @@ $('confirmation-send').onclick = async () => {
     toast(unavailable ? 'Un producto ya no está disponible. Revisa tu carrito.' : 'Actualizamos un precio. Revisa y confirma nuevamente.');
     return;
   }
-  const service = document.querySelector('input[name="service"]:checked').value, payment = document.querySelector('input[name="payment"]:checked').value, name = $('order-name').value.trim(), table = $('table-number').value.trim();
-  const validatedCart = refreshed.cart;
-  const lines = validatedCart.map(item => `${item.qty} × ${item.nombre}${details(item) ? ` (${details(item)})` : ''} — ${money(item.price * item.qty)}`).join('\n');
-  const message = `Hola Harvest, deseo realizar un pedido.${name ? `\nCliente: ${name}` : ''}\nModalidad: ${service}${service === 'En mesa' && table ? ` · Mesa ${table}` : ''}\nPago: ${payment}\n\n${lines}\n\nTotal estimado: ${money(total(validatedCart))}`;
-  $('confirm-order').close();
-  window.open(`https://wa.me/${window.HARVEST_WHATSAPP}?text=${encodeURIComponent(message)}`, '_blank', 'noopener');
+  const payload = buildOrderPayload(refreshed.cart, {
+    service, table, phone,
+    payment: document.querySelector('input[name="payment"]:checked').value,
+    name: $('order-name').value.trim()
+  });
+  const idempotencyKey = crypto.randomUUID();
+  try {
+    registeredOrder = await createCustomerOrder(catalogClient, payload, idempotencyKey);
+  } catch (error) {
+    pendingPopup?.close();
+    toast(error.message || 'No pudimos registrar el pedido. Tu carrito sigue guardado.');
+    return;
+  }
+
+  const message = buildWhatsAppMessage(registeredOrder);
+  let whatsappOpened = false;
+  if (pendingPopup && !pendingPopup.closed) {
+    pendingPopup.location.replace(`https://wa.me/${window.HARVEST_WHATSAPP}?text=${encodeURIComponent(message)}`);
+    whatsappOpened = true;
+  }
+  $('order-result-code').textContent = `Pedido ${registeredOrder.codigo}`;
+  $('order-result-message').textContent = whatsappOpened
+    ? `Registrado por ${money(registeredOrder.total)}. Caja lo revisará antes de enviarlo a Cocina.`
+    : `Registrado por ${money(registeredOrder.total)}. WhatsApp fue bloqueado; usa el botón para abrirlo.`;
+  $('order-result').hidden = false;
+  $('confirm-order').classList.add('order-complete');
+  $('confirmation-cancel').hidden = true;
+  $('confirmation-send').hidden = true;
+  cart = [];
+  paintCart();
+  toast(`Pedido ${registeredOrder.codigo} registrado en Caja`);
+};
+$('retry-whatsapp').onclick = () => {
+  if (!registeredOrder) return;
+  const result = retryWhatsApp(registeredOrder, { phone: window.HARVEST_WHATSAPP, open: window.open.bind(window) });
+  if (!result.opened) toast('El navegador bloqueó WhatsApp. Copia el mensaje y ábrelo manualmente.');
+};
+$('copy-order-message').onclick = async () => {
+  if (!registeredOrder) return;
+  try { await navigator.clipboard.writeText(buildWhatsAppMessage(registeredOrder)); toast('Mensaje copiado'); }
+  catch { toast('No pudimos copiar. Usa el botón Abrir WhatsApp.'); }
 };
 $('booking-form').onsubmit = event => { event.preventDefault(); const data = Object.fromEntries(new FormData(event.target)); const message = `Hola Harvest, deseo reservar ${data.tipo === 'salon' ? 'el salón completo' : 'una mesa'}.\nNombre: ${data.nombre}\nCelular: ${data.telefono}\nFecha: ${data.fecha} · ${data.hora}\nPersonas: ${data.personas}\nDetalle: ${data.detalle || '—'}`; window.open(`https://wa.me/${window.HARVEST_WHATSAPP}?text=${encodeURIComponent(message)}`, '_blank', 'noopener'); };
 const catalogClient = window.supabase && window.HARVEST_SUPABASE_URL && window.HARVEST_SUPABASE_ANON_KEY
