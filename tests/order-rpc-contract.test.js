@@ -30,6 +30,15 @@ test('creación pública es idempotente y calcula precios desde productos', asyn
   assert.doesNotMatch(source, /payload[^;]+->>\s*'total'/i);
 });
 
+test('la creación pública califica columnas que colisionan con su tabla de retorno', async () => {
+  const directory = new URL('../supabase/migrations/', import.meta.url);
+  const name = (await readdir(directory)).find(file => /fix_crear_pedido_columnas_ambiguas\.sql$/.test(file));
+  assert.ok(name, 'falta una migración correctiva para las columnas ambiguas de crear_pedido_publico');
+  const source = await readFile(new URL(name, directory), 'utf8');
+  assert.match(source, /from public\.productos\s+(?:as\s+)?p\s+where p\.id=/i);
+  assert.doesNotMatch(source, /from public\.productos\s+where id=/i);
+});
+
 test('transiciones validan actor, bloquean pedido y escriben bitácora', async () => {
   const source = await sql();
   for (const name of functions.slice(1)) {
