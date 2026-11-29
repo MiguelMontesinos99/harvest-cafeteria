@@ -2,11 +2,14 @@ import { buildDashboardMetrics, loadAdminDataset } from './admin-data.js';
 import { renderSummary, renderSales, renderProducts, renderInventory, renderSuppliers, renderWorkers, renderPayroll, renderFinances } from './admin-render.js';
 import { loadCashierOrders, runCashierAction, subscribeCashierOrders } from './cashier-data.js';
 import { renderCashierBoard } from './cashier-render.js';
+import { loadKitchenOrders, subscribeKitchenOrders, updateKitchenOrder } from './kitchen-data.js';
+import { renderKitchenBoard } from './kitchen-render.js';
 
 const $ = id => document.getElementById(id);
 const pages = {
-  superadmin: { resumen: 'Resumen', caja: 'Caja', ventas: 'Ventas', productos: 'Productos', inventario: 'Inventario', proveedores: 'Proveedores', trabajadores: 'Trabajadores', sueldos: 'Sueldos', finanzas: 'Finanzas' },
-  cajero: { caja: 'Caja', resumen: 'Mi turno', ventas: 'Ventas', productos: 'Stock y productos' }
+  superadmin: { resumen: 'Resumen', caja: 'Caja', cocina: 'Cocina', ventas: 'Ventas', productos: 'Productos', inventario: 'Inventario', proveedores: 'Proveedores', trabajadores: 'Trabajadores', sueldos: 'Sueldos', finanzas: 'Finanzas' },
+  cajero: { caja: 'Caja', resumen: 'Mi turno', ventas: 'Ventas', productos: 'Stock y productos' },
+  cocina: { cocina: 'Cocina' }
 };
 const attr = value => String(value ?? '').replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
 
@@ -21,6 +24,10 @@ let cashierOrders = [];
 let cashierLoading = false;
 let cashierError = '';
 let stopCashierRealtime = null;
+let kitchenOrders = [];
+let kitchenLoading = false;
+let kitchenError = '';
+let stopKitchenRealtime = null;
 
 async function load() {
   const session = await db.auth.getSession();
@@ -32,15 +39,26 @@ async function load() {
   if (result.error) throw result.error;
   profile = result.data;
   if (profile.rol === 'cajero') page = 'caja';
+  if (profile.rol === 'cocina') page = 'cocina';
   $('auth').hidden = true;
   $('app').hidden = false;
   $('who').textContent = profile.nombre || profile.email;
-  $('role-label').textContent = profile.rol === 'superadmin' ? 'SUPERADMIN · OPERACIÓN' : 'CAJERO';
+  $('role-label').textContent = profile.rol === 'superadmin' ? 'SUPERADMIN · OPERACIÓN' : profile.rol.toUpperCase();
   navigation();
-  await refreshData();
-  stopCashierRealtime?.();
-  stopCashierRealtime = subscribeCashierOrders(db, () => page === 'caja' ? refreshCashier() : null);
-  if (page === 'caja') await refreshCashier();
+  if (profile.rol === 'cocina') {
+    dataReady = true;
+    await refreshKitchen();
+  } else {
+    await refreshData();
+    stopCashierRealtime?.();
+    stopCashierRealtime = subscribeCashierOrders(db, () => page === 'caja' ? refreshCashier() : null);
+    if (page === 'caja') await refreshCashier();
+  }
+  if (['cocina', 'superadmin'].includes(profile.rol)) {
+    stopKitchenRealtime?.();
+    stopKitchenRealtime = subscribeKitchenOrders(db, () => page === 'cocina' ? refreshKitchen() : null);
+    if (page === 'cocina' && profile.rol !== 'cocina') await refreshKitchen();
+  }
 }
 
 async function refreshCashier(filters = {}) {
@@ -51,6 +69,16 @@ async function refreshCashier(filters = {}) {
   catch (error) { cashierError = error.message; }
   cashierLoading = false;
   if (page === 'caja') render();
+}
+
+async function refreshKitchen() {
+  kitchenLoading = true;
+  kitchenError = '';
+  if (page === 'cocina') $('content').innerHTML = renderKitchenBoard({ loading: true });
+  try { kitchenOrders = await loadKitchenOrders(db); }
+  catch (error) { kitchenError = error.message; }
+  kitchenLoading = false;
+  if (page === 'cocina') render();
 }
 
 async function refreshData() {
@@ -76,7 +104,7 @@ function navigation() {
     if (!dataReady) return;
     page = next;
     navigation();
-    if (page === 'caja') refreshCashier(); else render();
+    if (page === 'caja') refreshCashier(); else if (page === 'cocina') refreshKitchen(); else render();
   };
 }
 
@@ -95,17 +123,32 @@ function render() {
   };
   $('content').innerHTML = page === 'caja'
     ? renderCashierBoard({ orders: cashierOrders, role: profile.rol, loading: cashierLoading, error: cashierError })
-    : (renderers[page] || renderers.resumen)();
+    : page === 'cocina'
+      ? renderKitchenBoard({ orders: kitchenOrders, loading: kitchenLoading, error: kitchenError })
+      : (renderers[page] || renderers.resumen)();
   if (page === 'caja') {
     $('content').onclick = handleCashierClick;
     $('content').onchange = event => event.target.id === 'cashier-search' && refreshCashier({ codigo: event.target.value });
   }
+  if (page === 'cocina') $('content').onclick = handleKitchenClick;
   if (page === 'productos' && profile.rol === 'superadmin') {
     $('content').onclick = event => {
       const row = event.target.closest('[data-product-id]');
       if (row) openProductEditor(dataset.productos.find(product => product.id === row.dataset.productId));
     };
   }
+}
+
+async function handleKitchenClick(event) {
+  const action = event.target.closest('[data-kitchen-action]')?.dataset.kitchenAction;
+  if (!action) return;
+  if (action === 'reload') return refreshKitchen();
+  const card = event.target.closest('[data-order-id]');
+  if (!card) return;
+  event.target.disabled = true;
+  try { await updateKitchenOrder(db, card.dataset.orderId, action); }
+  catch (error) { kitchenError = error.message; }
+  await refreshKitchen();
 }
 
 async function handleCashierClick(event) {
@@ -160,7 +203,7 @@ $('login').onsubmit = async event => { event.preventDefault(); $('auth-msg').tex
 $('show-signup').onclick = () => { $('signup-msg').textContent = ''; $('signup').showModal(); };
 $('close-signup').onclick = () => $('signup').close();
 $('signup-form').onsubmit = async event => { event.preventDefault(); const data = Object.fromEntries(new FormData(event.target)); $('signup-msg').textContent = 'Creando cuenta…'; const result = await db.auth.signUp({ email: data.email, password: data.password, options: { data: { nombre: data.nombre } } }); if (result.error) return $('signup-msg').textContent = result.error.message; event.target.reset(); $('signup-msg').textContent = result.data.session ? 'Cuenta creada. Ya puedes ingresar.' : 'Cuenta creada. Revisa el correo para confirmar tu acceso.'; };
-$('logout').onclick = async () => { stopCashierRealtime?.(); await db.auth.signOut(); location.reload(); };
+$('logout').onclick = async () => { stopCashierRealtime?.(); stopKitchenRealtime?.(); await db.auth.signOut(); location.reload(); };
 
 window.addEventListener('load', () => {
   if (!window.HARVEST_SUPABASE_URL) return $('auth-msg').textContent = 'Configura Supabase en config.js.';
