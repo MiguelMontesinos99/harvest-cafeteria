@@ -69,6 +69,8 @@ create index detalle_pedidos_pedido_idx on public.detalle_pedidos(pedido_id);
 create index bitacora_entidad_created_at_idx on public.bitacora_operacion(entidad, entidad_id, created_at);
 create index bitacora_actor_created_at_idx on public.bitacora_operacion(actor_id, created_at);
 
+alter publication supabase_realtime add table public.pedidos;
+
 alter table public.pedidos enable row level security;
 alter table public.detalle_pedidos enable row level security;
 alter table public.bitacora_operacion enable row level security;

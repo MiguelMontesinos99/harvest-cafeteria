@@ -1,10 +1,12 @@
 import { buildDashboardMetrics, loadAdminDataset } from './admin-data.js';
 import { renderSummary, renderSales, renderProducts, renderInventory, renderSuppliers, renderWorkers, renderPayroll, renderFinances } from './admin-render.js';
+import { loadCashierOrders, runCashierAction, subscribeCashierOrders } from './cashier-data.js';
+import { renderCashierBoard } from './cashier-render.js';
 
 const $ = id => document.getElementById(id);
 const pages = {
-  superadmin: { resumen: 'Resumen', ventas: 'Ventas', productos: 'Productos', inventario: 'Inventario', proveedores: 'Proveedores', trabajadores: 'Trabajadores', sueldos: 'Sueldos', finanzas: 'Finanzas' },
-  cajero: { resumen: 'Mi turno', ventas: 'Ventas', productos: 'Stock y productos' }
+  superadmin: { resumen: 'Resumen', caja: 'Caja', ventas: 'Ventas', productos: 'Productos', inventario: 'Inventario', proveedores: 'Proveedores', trabajadores: 'Trabajadores', sueldos: 'Sueldos', finanzas: 'Finanzas' },
+  cajero: { caja: 'Caja', resumen: 'Mi turno', ventas: 'Ventas', productos: 'Stock y productos' }
 };
 const attr = value => String(value ?? '').replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
 
@@ -15,6 +17,10 @@ let metrics = buildDashboardMetrics(dataset);
 let page = 'resumen';
 let editingProductId = null;
 let dataReady = false;
+let cashierOrders = [];
+let cashierLoading = false;
+let cashierError = '';
+let stopCashierRealtime = null;
 
 async function load() {
   const session = await db.auth.getSession();
@@ -25,12 +31,26 @@ async function load() {
   const result = await db.from('perfiles').select('*').single();
   if (result.error) throw result.error;
   profile = result.data;
+  if (profile.rol === 'cajero') page = 'caja';
   $('auth').hidden = true;
   $('app').hidden = false;
   $('who').textContent = profile.nombre || profile.email;
-  $('role-label').textContent = profile.rol === 'superadmin' ? 'SUPERADMIN · ENTORNO DEMO' : 'CAJERO';
+  $('role-label').textContent = profile.rol === 'superadmin' ? 'SUPERADMIN · OPERACIÓN' : 'CAJERO';
   navigation();
   await refreshData();
+  stopCashierRealtime?.();
+  stopCashierRealtime = subscribeCashierOrders(db, () => page === 'caja' ? refreshCashier() : null);
+  if (page === 'caja') await refreshCashier();
+}
+
+async function refreshCashier(filters = {}) {
+  cashierLoading = true;
+  cashierError = '';
+  if (page === 'caja') $('content').innerHTML = renderCashierBoard({ loading: true });
+  try { cashierOrders = await loadCashierOrders(db, filters); }
+  catch (error) { cashierError = error.message; }
+  cashierLoading = false;
+  if (page === 'caja') render();
 }
 
 async function refreshData() {
@@ -56,7 +76,7 @@ function navigation() {
     if (!dataReady) return;
     page = next;
     navigation();
-    render();
+    if (page === 'caja') refreshCashier(); else render();
   };
 }
 
@@ -73,13 +93,43 @@ function render() {
     sueldos: () => renderPayroll(dataset.trabajadores || []),
     finanzas: () => renderFinances(dataset.movimientos || [], metrics)
   };
-  $('content').innerHTML = (renderers[page] || renderers.resumen)();
+  $('content').innerHTML = page === 'caja'
+    ? renderCashierBoard({ orders: cashierOrders, role: profile.rol, loading: cashierLoading, error: cashierError })
+    : (renderers[page] || renderers.resumen)();
+  if (page === 'caja') {
+    $('content').onclick = handleCashierClick;
+    $('content').onchange = event => event.target.id === 'cashier-search' && refreshCashier({ codigo: event.target.value });
+  }
   if (page === 'productos' && profile.rol === 'superadmin') {
     $('content').onclick = event => {
       const row = event.target.closest('[data-product-id]');
       if (row) openProductEditor(dataset.productos.find(product => product.id === row.dataset.productId));
     };
   }
+}
+
+async function handleCashierClick(event) {
+  const action = event.target.closest('[data-action]')?.dataset.action;
+  if (!action) return;
+  if (action === 'reload') return refreshCashier();
+  const card = event.target.closest('[data-order-id]');
+  if (!card) return;
+  const input = {};
+  if (action === 'aprobar') {
+    const paid = confirm('¿El pedido ya fue cobrado? Aceptar = Pagado; Cancelar = Pago al entregar.');
+    input.estadoPago = paid ? 'pagado' : 'pago_al_entregar';
+    const method = prompt('Método: efectivo, yape_plin o tarjeta', 'yape_plin');
+    if (!method) return;
+    input.metodoPago = method.trim().toLowerCase();
+  }
+  if (action === 'rechazar' || action === 'cancelar') {
+    input.motivo = prompt('Motivo obligatorio:');
+    if (!input.motivo?.trim()) return;
+  }
+  event.target.disabled = true;
+  try { await runCashierAction(db, action, card.dataset.orderId, input); }
+  catch (error) { cashierError = error.message; }
+  await refreshCashier();
 }
 
 function openProductEditor(product = {}) {
@@ -110,7 +160,7 @@ $('login').onsubmit = async event => { event.preventDefault(); $('auth-msg').tex
 $('show-signup').onclick = () => { $('signup-msg').textContent = ''; $('signup').showModal(); };
 $('close-signup').onclick = () => $('signup').close();
 $('signup-form').onsubmit = async event => { event.preventDefault(); const data = Object.fromEntries(new FormData(event.target)); $('signup-msg').textContent = 'Creando cuenta…'; const result = await db.auth.signUp({ email: data.email, password: data.password, options: { data: { nombre: data.nombre } } }); if (result.error) return $('signup-msg').textContent = result.error.message; event.target.reset(); $('signup-msg').textContent = result.data.session ? 'Cuenta creada. Ya puedes ingresar.' : 'Cuenta creada. Revisa el correo para confirmar tu acceso.'; };
-$('logout').onclick = async () => { await db.auth.signOut(); location.reload(); };
+$('logout').onclick = async () => { stopCashierRealtime?.(); await db.auth.signOut(); location.reload(); };
 
 window.addEventListener('load', () => {
   if (!window.HARVEST_SUPABASE_URL) return $('auth-msg').textContent = 'Configura Supabase en config.js.';
