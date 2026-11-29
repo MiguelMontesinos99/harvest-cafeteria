@@ -4,19 +4,22 @@ Sistema de cafetería en HTML, CSS y JavaScript puro.
 
 ## Roles
 
-- **Superadmin:** finanzas, trabajadores, sueldos, proveedores, inventario, productos, ventas y configuración.
-- **Cajero:** stock y productos del día, registro de pedidos y ventas.
-- **Cliente:** carta, carrito a WhatsApp y reserva de mesa o salón.
+- **Superadmin:** operación de hoy, histórico, bitácora, Caja, Cocina, finanzas, trabajadores, inventario y configuración.
+- **Cajero:** bandeja de Caja, cobro, aprobación/rechazo, envío a Cocina, entrega, ventas y stock.
+- **Cocina:** tablero aislado para iniciar preparación y marcar pedidos listos.
+- **Cliente:** carta, registro del pedido y conversación manual por WhatsApp, además de reservas.
 
 ## Configuración
 
 1. Crea un proyecto nuevo en Supabase.
-2. Ejecuta, en orden, las migraciones `001_harvest.sql`, `002_roles.sql`, `003_catalogo_y_operacion_demo.sql` y `004_demo_noviembre_2026.sql` desde el SQL Editor.
+2. Ejecuta todas las migraciones de `supabase/migrations` en orden o usa `npx supabase db push --remote` sobre el proyecto enlazado.
 3. Copia la URL y la clave publicable a `public/config.js`; nunca uses una clave `service_role` en el navegador.
 4. Antes de ejecutar la migración 003, cambia el correo de `configuracion_harvest` por el primer correo autorizado y usa el mismo valor en `public/config.js`.
 5. En Render, cambia `TU-PROYECTO.supabase.co` por tu dominio real de Supabase en la CSP de `render.yaml`.
 
 La migración 004 instala el entorno demo determinístico del 2 al 24 de noviembre de 2026. Consulta [docs/demo-noviembre-2026.md](docs/demo-noviembre-2026.md) para regenerarlo, verificarlo o retirarlo sin afectar registros reales.
+
+El flujo operativo registra el pedido antes de abrir WhatsApp; WhatsApp es estrictamente manual y no usa API. Consulta [docs/pedidos-caja-cocina.md](docs/pedidos-caja-cocina.md) para roles, estados, cierre diario, reportes y recuperación.
 
 ## Desarrollo y pruebas
 
