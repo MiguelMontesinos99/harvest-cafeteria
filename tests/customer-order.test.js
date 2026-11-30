@@ -5,7 +5,8 @@ import {
   buildOrderPayload,
   buildWhatsAppMessage,
   createCustomerOrder,
-  retryWhatsApp
+  retryWhatsApp,
+  reuseOrderAttempt
 } from '../public/customer-order.js';
 
 test('construye un payload seguro, sin confiar en precios del navegador', () => {
@@ -31,6 +32,16 @@ test('construye un payload seguro, sin confiar en precios del navegador', () => 
   assert.equal(JSON.stringify(payload).includes('price'), false);
   assert.equal(JSON.stringify(payload).includes('precio'), false);
   assert.equal(Object.hasOwn(payload, 'total'), false);
+});
+
+test('reutiliza la clave idempotente mientras el carrito y formulario no cambien', () => {
+  let generated = 0;
+  const createKey = () => `key-${++generated}`;
+  const first = reuseOrderAttempt(null, 'same-order', createKey);
+  const retry = reuseOrderAttempt(first, 'same-order', createKey);
+  const changed = reuseOrderAttempt(retry, 'changed-order', createKey);
+  assert.equal(retry.key, first.key);
+  assert.equal(changed.key, 'key-2');
 });
 
 test('crea el pedido con una clave idempotente y conserva la respuesta oficial', async () => {

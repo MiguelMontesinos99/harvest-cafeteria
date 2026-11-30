@@ -1,23 +1,16 @@
 const KITCHEN_STATES = ['en_cocina', 'preparando', 'listo'];
 
 export async function loadKitchenOrders(client) {
-  const rows = [];
-  for (let from = 0; ; from += 1000) {
-    const result = await client.from('pedidos')
-      .select('id,codigo,estado,canal,mesa,observacion_cliente,created_at,enviado_cocina_at,preparando_at,listo_at,detalle_pedidos(id,producto_nombre,personalizacion,cantidad)')
-      .in('estado', KITCHEN_STATES)
-      .order('created_at', { ascending: true })
-      .range(from, from + 999);
-    if (result.error) throw new Error(result.error.message || 'No se pudo actualizar Cocina');
-    rows.push(...(result.data || []));
-    if ((result.data || []).length < 1000) return rows;
-  }
+  const result = await client.rpc('cargar_pedidos_cocina');
+  if (result.error) throw new Error(result.error.message || 'No se pudo actualizar Cocina');
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return rows.filter(order => KITCHEN_STATES.includes(order.estado)).sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
 }
 
 export function subscribeKitchenOrders(client, onChange) {
   const channel = client.channel('pedidos-cocina')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'pedidos' }, () => onChange())
-    .subscribe();
+    .subscribe(status => status === 'SUBSCRIBED' && onChange());
   return () => client.removeChannel(channel);
 }
 

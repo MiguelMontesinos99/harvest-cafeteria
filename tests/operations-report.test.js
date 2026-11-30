@@ -39,7 +39,7 @@ test('carga pedidos y bitácora paginados con filtros históricos', async () => 
 
 test('calcula métricas monetarias y tiempos sin errores de coma flotante', () => {
   const metrics = buildOperationsMetrics({ pedidos: [
-    { total: '10.10', estado: 'entregado', estado_pago: 'pagado', created_at: '2026-11-29T10:00:00Z', aprobado_at: '2026-11-29T10:02:00Z', enviado_cocina_at: '2026-11-29T10:03:00Z', listo_at: '2026-11-29T10:13:00Z', detalle_pedidos: [{ producto_id: 'a', producto_nombre: 'Latte', cantidad: 2, subtotal: '10.10' }] },
+    { total: '10.10', venta_id: 'v1', estado: 'entregado', estado_pago: 'pagado', created_at: '2026-11-29T10:00:00Z', aprobado_at: '2026-11-29T10:02:00Z', enviado_cocina_at: '2026-11-29T10:03:00Z', listo_at: '2026-11-29T10:13:00Z', detalle_pedidos: [{ producto_id: 'a', producto_nombre: 'Latte', cantidad: 2, subtotal: '10.10' }] },
     { total: '0.20', estado: 'rechazado', estado_pago: 'anulado', created_at: '2026-11-29T11:00:00Z', detalle_pedidos: [] }
   ] });
   assert.equal(metrics.ventasCentimos, 1010);
@@ -48,6 +48,12 @@ test('calcula métricas monetarias y tiempos sin errores de coma flotante', () =
   assert.equal(metrics.tiempoCajaPromedioMs, 120000);
   assert.equal(metrics.tiempoCocinaPromedioMs, 600000);
   assert.equal(metrics.productos[0].cantidad, 2);
+});
+
+test('no contabiliza como venta un pago aprobado que todavía no generó venta', () => {
+  const metrics = buildOperationsMetrics({ pedidos: [{ total: 50, estado: 'aprobado', estado_pago: 'pagado', venta_id: null }] });
+  assert.equal(metrics.ventasCentimos, 0);
+  assert.equal(metrics.pagados, 0);
 });
 
 test('timeline y bitácora escapan datos y preservan actor, transición y motivo', () => {

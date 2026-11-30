@@ -20,7 +20,7 @@ export async function loadCashierOrders(client, filters = {}) {
 export function subscribeCashierOrders(client, onChange) {
   const channel = client.channel('pedidos-caja')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'pedidos' }, () => onChange())
-    .subscribe();
+    .subscribe(status => status === 'SUBSCRIBED' && onChange());
   return () => client.removeChannel(channel);
 }
 

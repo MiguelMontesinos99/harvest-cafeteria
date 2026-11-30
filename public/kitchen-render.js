@@ -18,7 +18,7 @@ function card(order, now) {
     const options = Object.values(item.personalizacion || {}).flat().filter(Boolean).join(' · ');
     return `<li><strong>${Number(item.cantidad)} × ${escapeHtml(item.producto_nombre)}</strong>${options ? `<small>${escapeHtml(options)}</small>` : ''}</li>`;
   }).join('') || '<li>Sin detalle</li>';
-  return `<article class="kitchen-ticket" data-order-id="${escapeHtml(order.id)}"><header><h3>${escapeHtml(order.codigo)}</h3><b>${escapeHtml(age(order.created_at, now))}</b></header><p>${order.canal === 'mesa' ? `Mesa ${escapeHtml(order.mesa)}` : 'Para llevar'}</p><ul>${items}</ul>${order.observacion_cliente ? `<p class="kitchen-note">${escapeHtml(order.observacion_cliente)}</p>` : ''}${next ? `<button class="button" data-kitchen-action="${next}">${next === 'preparando' ? 'Empezar preparación' : 'Marcar listo'}</button>` : '<span class="ready-label">Esperando entrega</span>'}</article>`;
+  return `<article class="kitchen-ticket" data-order-id="${escapeHtml(order.id)}"><header><h3>${escapeHtml(order.codigo)}</h3><b>${escapeHtml(age(order.created_at, now))}</b></header><p>${order.canal === 'mesa' ? `Mesa ${escapeHtml(order.mesa)}` : 'Para llevar'}</p><ul>${items}</ul>${order.observacion_cliente ? `<p class="kitchen-note">${escapeHtml(order.observacion_cliente)}</p>` : ''}${next ? `<button class="button" data-kitchen-action="${next}">${next === 'preparando' ? 'Empezar preparación' : 'Marcar listo'}</button>` : '<span class="ready-label">Esperando entrega</span>'}<button class="button secondary" data-kitchen-action="cancelar">Cancelar con motivo</button></article>`;
 }
 
 export function renderKitchenBoard({ orders = [], loading = false, error = '', now = new Date() } = {}) {

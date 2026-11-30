@@ -73,6 +73,11 @@ export async function createCustomerOrder(client, payload, idempotencyKey) {
   };
 }
 
+export function reuseOrderAttempt(previous, fingerprint, createKey = () => crypto.randomUUID()) {
+  if (previous?.fingerprint === fingerprint && previous?.key) return previous;
+  return { fingerprint, key: createKey() };
+}
+
 function optionText(options = {}) {
   return Object.values(options).flat().filter(Boolean).join(' · ');
 }

@@ -1,5 +1,5 @@
 import { isPurchasable, loadPublicCatalog } from './catalog.js';
-import { buildOrderPayload, buildWhatsAppMessage, createCustomerOrder, retryWhatsApp } from './customer-order.js';
+import { buildOrderPayload, buildWhatsAppMessage, createCustomerOrder, retryWhatsApp, reuseOrderAttempt } from './customer-order.js';
 
 const $ = id => document.getElementById(id);
 const money = value => `S/ ${Number(value).toFixed(2)}`;
@@ -7,6 +7,8 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, character =>
 let products = [];
 let cart = [], filter = 'Todo', selectedProduct = null;
 let registeredOrder = null;
+let pendingOrderAttempt = null;
+let orderSubmitting = false;
 const total = (items = cart) => items.reduce((sum, item) => sum + item.price * item.qty, 0);
 const details = item => item.options ? Object.values(item.options).flat().filter(Boolean).join(' · ') : '';
 
@@ -90,36 +92,46 @@ $('send-order').onclick = () => {
 };
 $('confirmation-cancel').onclick = () => $('confirm-order').close();
 $('confirmation-send').onclick = async () => {
+  if (orderSubmitting) return;
+  orderSubmitting = true;
+  $('confirmation-send').disabled = true;
+  $('confirmation-cancel').disabled = true;
+  const finishSubmission = () => {
+    orderSubmitting = false;
+    $('confirmation-send').disabled = Boolean(registeredOrder);
+    $('confirmation-cancel').disabled = false;
+  };
   const snapshot = cart.map(item => structuredClone(item));
   const signature = JSON.stringify(snapshot.map(item => [item.key, item.qty]));
   const service = document.querySelector('input[name="service"]:checked').value;
   const phone = $('order-phone').value.trim();
   const table = $('table-number').value.trim();
-  if (!phone) { toast('Ingresa tu celular para que Caja identifique el pedido.'); $('order-phone').focus(); return; }
-  if (service === 'En mesa' && !table) { toast('Ingresa el número de mesa.'); $('table-number').focus(); return; }
+  if (!phone) { finishSubmission(); toast('Ingresa tu celular para que Caja identifique el pedido.'); $('order-phone').focus(); return; }
+  if (service === 'En mesa' && !table) { finishSubmission(); toast('Ingresa el número de mesa.'); $('table-number').focus(); return; }
   const pendingPopup = window.open('', '_blank');
   if (pendingPopup) {
     pendingPopup.opener = null;
     pendingPopup.document.title = 'Registrando pedido…';
     pendingPopup.document.body.textContent = 'Registrando tu pedido en Caja…';
   }
-  $('confirmation-send').disabled = true;
   let refreshed;
   try { refreshed = await refreshCartForCheckout(catalogClient, snapshot); }
   catch { refreshed = { status: 'offline' }; }
-  $('confirmation-send').disabled = false;
   if (!$('confirm-order').open || signature !== JSON.stringify(cart.map(item => [item.key, item.qty]))) {
     pendingPopup?.close();
+    finishSubmission();
     toast('El carrito cambió durante la verificación. Confirma nuevamente.');
     return;
   }
   if (refreshed.status === 'offline') {
     pendingPopup?.close();
+    finishSubmission();
     toast('No pudimos verificar el stock. Tu carrito sigue guardado; inténtalo nuevamente.');
     return;
   }
   if (refreshed.status === 'changed') {
     pendingPopup?.close();
+    finishSubmission();
     cart = refreshed.cart;
     paintCart();
     $('confirm-order').close();
@@ -132,11 +144,13 @@ $('confirmation-send').onclick = async () => {
     payment: document.querySelector('input[name="payment"]:checked').value,
     name: $('order-name').value.trim()
   });
-  const idempotencyKey = crypto.randomUUID();
+  const fingerprint = JSON.stringify(payload);
+  pendingOrderAttempt = reuseOrderAttempt(pendingOrderAttempt, fingerprint);
   try {
-    registeredOrder = await createCustomerOrder(catalogClient, payload, idempotencyKey);
+    registeredOrder = await createCustomerOrder(catalogClient, payload, pendingOrderAttempt.key);
   } catch (error) {
     pendingPopup?.close();
+    finishSubmission();
     toast(error.message || 'No pudimos registrar el pedido. Tu carrito sigue guardado.');
     return;
   }
@@ -156,7 +170,9 @@ $('confirmation-send').onclick = async () => {
   $('confirmation-cancel').hidden = true;
   $('confirmation-send').hidden = true;
   cart = [];
+  pendingOrderAttempt = null;
   paintCart();
+  finishSubmission();
   toast(`Pedido ${registeredOrder.codigo} registrado en Caja`);
 };
 $('retry-whatsapp').onclick = () => {

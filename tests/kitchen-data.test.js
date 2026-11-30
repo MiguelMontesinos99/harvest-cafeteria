@@ -5,16 +5,9 @@ import { loadKitchenOrders, subscribeKitchenOrders, updateKitchenOrder } from '.
 
 test('Cocina consulta únicamente estados visibles y ordena los más antiguos primero', async () => {
   const calls = [];
-  const query = {
-    select(value) { calls.push(['select', value]); return this; },
-    in(column, values) { calls.push(['in', column, values]); return this; },
-    order(column, options) { calls.push(['order', column, options]); return this; },
-    range(from, to) { calls.push(['range', from, to]); return Promise.resolve({ data: from === 0 ? [{ id: '1', estado: 'en_cocina' }] : [], error: null }); }
-  };
-  const rows = await loadKitchenOrders({ from: table => { calls.push(['from', table]); return query; } });
-  assert.deepEqual(rows.map(row => row.estado), ['en_cocina']);
-  assert.ok(calls.some(call => call[0] === 'in' && JSON.stringify(call[2]) === JSON.stringify(['en_cocina', 'preparando', 'listo'])));
-  assert.ok(calls.some(call => call[0] === 'order' && call[2].ascending));
+  const rows = await loadKitchenOrders({ rpc: async name => { calls.push(['rpc', name]); return { data: [{ id: '2', estado: 'listo', created_at: '2026-11-29T11:00:00Z' }, { id: '1', estado: 'en_cocina', created_at: '2026-11-29T10:00:00Z' }], error: null }; } });
+  assert.deepEqual(rows.map(row => row.estado), ['en_cocina', 'listo']);
+  assert.deepEqual(calls, [['rpc', 'cargar_pedidos_cocina']]);
 });
 
 test('Realtime de Cocina obliga a resincronizar', () => {

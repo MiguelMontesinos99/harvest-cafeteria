@@ -48,7 +48,7 @@ const average = values => values.length ? Math.round(values.reduce((sum, value) 
 
 export function buildOperationsMetrics(dataset = {}) {
   const pedidos = dataset.pedidos || [];
-  const paid = pedidos.filter(order => order.estado_pago === 'pagado');
+  const paid = pedidos.filter(order => order.estado_pago === 'pagado' && order.venta_id && !['cancelado', 'rechazado'].includes(order.estado));
   const productMap = new Map();
   for (const order of pedidos) for (const item of order.detalle_pedidos || []) {
     const current = productMap.get(item.producto_id) || { id: item.producto_id, nombre: item.producto_nombre || 'Producto', cantidad: 0, ventasCentimos: 0 };
