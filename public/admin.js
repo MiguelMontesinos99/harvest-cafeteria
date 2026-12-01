@@ -2,6 +2,7 @@ import { buildDashboardMetrics, loadAdminDataset } from './admin-data.js';
 import { renderSummary, renderSales, renderProducts, renderInventory, renderSuppliers, renderWorkers, renderPayroll, renderFinances } from './admin-render.js';
 import { loadCashierOrders, runCashierAction, subscribeCashierOrders } from './cashier-data.js';
 import { renderCashierBoard } from './cashier-render.js';
+import { requestPaymentDetails } from './cashier-payment.js';
 import { loadKitchenOrders, subscribeKitchenOrders, updateKitchenOrder } from './kitchen-data.js';
 import { renderKitchenBoard } from './kitchen-render.js';
 import { loadOperationsReport, renderOperationsReport } from './operations-report.js';
@@ -203,11 +204,10 @@ async function handleCashierClick(event) {
   if (!card) return;
   const input = {};
   if (action === 'aprobar') {
-    const paid = confirm('¿El pedido ya fue cobrado? Aceptar = Pagado; Cancelar = Pago al entregar.');
-    input.estadoPago = paid ? 'pagado' : 'pago_al_entregar';
-    const method = prompt('Método: efectivo, yape_plin o tarjeta', 'yape_plin');
-    if (!method) return;
-    input.metodoPago = method.trim().toLowerCase();
+    $('payment-order-code').textContent = card.querySelector('h2')?.textContent || 'Pedido';
+    const payment = await requestPaymentDetails($('payment-dialog'));
+    if (!payment) return;
+    Object.assign(input, payment);
   }
   if (action === 'rechazar' || action === 'cancelar') {
     input.motivo = prompt('Motivo obligatorio:');
